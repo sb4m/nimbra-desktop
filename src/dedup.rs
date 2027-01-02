@@ -103,6 +103,7 @@ pub struct Grouped {
     pub duplicates: Vec<Mail>,
     pub unread: bool,
     pub starred: bool,
+    pub urgent: bool,
     pub has_attachments: Option<bool>,
     pub has_invite: Option<bool>,
     pub timestamp_ms: i64,
@@ -222,6 +223,7 @@ pub fn deduplicate(rows: Vec<Mail>, account_rank: impl Fn(Option<&str>) -> usize
         bucket.members.sort_by(|a, b| a.key.cmp(&b.key));
         let unread = bucket.members.iter().any(|m| m.row.unread);
         let starred = bucket.members.iter().any(|m| m.row.starred);
+        let urgent = bucket.members.iter().any(|m| m.row.urgent);
         let has_attachments = merge_flag(bucket.members.iter().map(|m| m.row.has_attachments));
         let has_invite = merge_flag(bucket.members.iter().map(|m| m.row.has_invite));
         let timestamp_ms = bucket
@@ -238,6 +240,7 @@ pub fn deduplicate(rows: Vec<Mail>, account_rank: impl Fn(Option<&str>) -> usize
             duplicates,
             unread,
             starred,
+            urgent,
             has_attachments,
             has_invite,
             timestamp_ms,
@@ -248,6 +251,7 @@ pub fn deduplicate(rows: Vec<Mail>, account_rank: impl Fn(Option<&str>) -> usize
         out.push(Grouped {
             unread: row.unread,
             starred: row.starred,
+            urgent: row.urgent,
             has_attachments: row.has_attachments,
             has_invite: row.has_invite,
             timestamp_ms: row.timestamp_ms,
@@ -700,6 +704,37 @@ mod tests {
         assert!(both_unread[0].unread);
         assert_eq!(both_unread[0].has_attachments, Some(false));
         assert_eq!(duplicate_unread_overlap(&both_unread), 1);
+    }
+
+    #[test]
+    fn deduplicate_merges_and_restores_urgent() {
+        let mut a = dedup_row(Some("a"), "a1", &["<m@x>"], 100);
+        a.urgent = false;
+        let mut b = dedup_row(Some("b"), "b1", &["<m@x>"], 200);
+        b.urgent = true;
+
+        let mut groups = deduplicate(vec![a, b], |acc| match acc {
+            Some("a") => 0,
+            _ => 1,
+        });
+        assert_eq!(groups.len(), 1);
+        assert!(groups[0].urgent);
+        assert!(!groups[0].primary.urgent);
+
+        let mail = Mail::from_grouped(groups.remove(0));
+        assert!(mail.urgent);
+        assert!(!mail.raw_primary().urgent);
+        let copies = mail.into_raw_copies();
+        assert_eq!(copies.len(), 2);
+        assert!(!copies[0].urgent);
+        assert!(copies[1].urgent);
+
+        let mut solo = dedup_row(Some("c"), "c1", &["<solo@x>"], 300);
+        solo.urgent = true;
+        let groups = deduplicate(vec![solo], |_| 0);
+        assert_eq!(groups.len(), 1);
+        assert!(groups[0].urgent);
+        assert!(Mail::from_grouped(groups.into_iter().next().unwrap()).urgent);
     }
 
     #[test]

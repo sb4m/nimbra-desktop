@@ -739,7 +739,7 @@ pub fn urgent_mark(t: &Theme, size: f32) -> Div {
     div()
         .flex_none()
         .w(dp(urgent_width(size)))
-        .child(icon("urgent", glyph, t.rose).ml(dp(side)))
+        .child(icon("urgent", glyph, t.error).ml(dp(side)))
 }
 
 /// How wide `urgent_mark` is, in points, beside text of `size`.
@@ -808,8 +808,7 @@ pub fn icon_button_lit(t: &Theme, name: &str, on: bool, lit: Hsla) -> Div {
     if !on {
         return icon_button(t, name);
     }
-    let lit = Theme { text: lit, ..*t };
-    icon_button_of(&lit, icon(name, 16., lit.text), Svg::into_any_element).bg(t.selected)
+    icon_button_in(name, lit, t, Svg::into_any_element).bg(t.selected)
 }
 
 /// The button around `glyph`, which brightens with the button's hover, as `moved` has it.

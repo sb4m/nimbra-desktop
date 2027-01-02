@@ -112,6 +112,7 @@ impl Nimbra {
                 }
                 row.sender = scheduled_box::to_line(&draft.to, &draft.cc);
                 row.snippet = scheduled_box::preview(&draft.body);
+                row.urgent = draft.urgent;
                 let html = draft
                     .html
                     .clone()

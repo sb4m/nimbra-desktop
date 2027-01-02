@@ -976,6 +976,7 @@ fn shift_smart_counts_uses_the_changed_accounts_copy_and_space() {
         loaded.primary_flags = Some(crate::data::PrimaryFlags {
             unread: false,
             starred: false,
+            urgent: false,
             timestamp_ms: loaded.timestamp_ms,
             has_attachments: None,
             has_invite: None,

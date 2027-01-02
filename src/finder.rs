@@ -2385,6 +2385,7 @@ impl Nimbra {
                             .then(|| t!("list-filter-unread"))
                             .iter()
                             .chain(&self.star_said(&hit.mail))
+                            .chain(hit.mail.urgent.then(|| t!("list-row-urgent-a11y")).iter())
                             .chain([&hit.subject, &hit.time]),
                     )
                 });

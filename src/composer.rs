@@ -4043,6 +4043,7 @@ impl Nimbra {
                 mail.header = row.header.clone();
                 mail.body = row.body.clone();
                 mail.html = row.html.clone();
+                mail.urgent = row.urgent;
                 mail.loaded = true;
             } else if view.base() == View::Drafts
                 && !in_conversation
@@ -4062,6 +4063,7 @@ impl Nimbra {
                 mail.header.attachments = kept.clone();
                 mail.body = row.body.clone();
                 mail.html = row.html.clone();
+                mail.urgent = row.urgent;
                 mail.loaded = true;
             } else if view != here || view.base() == View::Drafts || !in_place {
                 // Gmail's row: its content is fetched again when it is opened. But written in
@@ -6518,8 +6520,7 @@ impl Nimbra {
             return;
         };
         composer.urgent ^= true;
-        composer.edits += 1;
-        composer.saved = false;
+        self.composer_changed(cx);
         cx.notify();
     }
 
@@ -9644,13 +9645,14 @@ impl Nimbra {
                             )
                             .child(
                                 self.bar_item(
-                                    icon_button_lit(t, "urgent", urgent, t.rose)
-                                    .id("urgent"),
+                                    icon_button_lit(t, "urgent", urgent, t.error)
+                                        .id("compose-urgent"),
                                     Bar::Footer,
                                     5,
                                     t,
                                     cx,
                                 )
+                                .accessibility_id("compose-urgent")
                                 .press(t)
                                 .role(gpui::Role::Switch)
                                 .aria_toggled(if urgent {

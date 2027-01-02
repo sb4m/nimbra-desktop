@@ -7016,10 +7016,11 @@ impl Nimbra {
             .when(mail.urgent, |d| {
                 d.child(
                     div()
-                        .id("urgent")
+                        .id("reader-urgent")
                         .flex_none()
                         .mr(dp(URGENT_GAP - GAP))
                         .role(gpui::Role::Image)
+                        .accessibility_id("reader-urgent")
                         .labelled_tip(t.dark, t!("reading-urgent"), "")
                         .child(urgent_mark(t, size)),
                 )

@@ -275,6 +275,7 @@ fn tinted_failures(themes: Vec<(String, Theme)>, words: f32, marks: f32) -> Vec<
                 ("faint", t.faint, words, 5),
                 ("violet", t.violet, marks, 4),
                 ("amber", t.amber, marks, 4),
+                ("error", t.error, marks, 4),
                 ("focus", t.focus, marks, 4),
             ] {
                 for (n, ground) in grounds.iter().take(count).enumerate() {
@@ -439,16 +440,16 @@ fn a_tinted_theme_keeps_what_the_theme_asked_with_has() {
     let base = Theme::of_colors(Colors::Nimbra, false);
     let first = base.tinted(Tint::Red).unwrap();
     let other = Theme {
-        error: c(0x123456, 1.),
+        mint: c(0x123456, 1.),
         sidebar: c(0x654321, 1.),
         mono: !base.mono,
         ..base
     };
     let second = other.tinted(Tint::Red).unwrap();
-    assert_eq!(second.error, other.error);
+    assert_eq!(second.mint, other.mint);
     assert_eq!(second.sidebar, other.sidebar);
     assert_eq!(second.mono, other.mono);
-    assert_ne!(first.error, second.error);
+    assert_ne!(first.mint, second.mint);
     assert_eq!(second.surface, first.surface);
     // A change of what it works from is a new result.
     let dark = Theme::of_colors(Colors::Nimbra, true)

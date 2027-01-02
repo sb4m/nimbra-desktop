@@ -1267,7 +1267,11 @@ fn a_draft_of_high_importance_is_saved_and_opened_again_as_one() {
         n.close_compose(cx);
     });
     wait(cx, Duration::from_secs(7));
-    assert!(fake.drafts.lock().unwrap().values().all(|d| d.urgent));
+    {
+        let drafts = fake.drafts.lock().unwrap();
+        assert!(!drafts.is_empty());
+        assert!(drafts.values().all(|d| d.urgent));
+    }
     edit_in_drafts(&nimbra, cx);
     assert!(urgent(cx));
     // What it is sent with.

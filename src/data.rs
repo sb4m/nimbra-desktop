@@ -15,6 +15,7 @@ pub use nimbra_core::listing::{Earlier, Header, Row, Shared};
 pub struct PrimaryFlags {
     pub unread: bool,
     pub starred: bool,
+    pub urgent: bool,
     pub timestamp_ms: i64,
     pub has_attachments: Option<bool>,
     pub has_invite: Option<bool>,
@@ -185,6 +186,7 @@ impl Mail {
             let raw = mail.primary_flags.take().unwrap_or(PrimaryFlags {
                 unread: mail.unread,
                 starred: mail.starred,
+                urgent: mail.urgent,
                 timestamp_ms: mail.timestamp_ms,
                 has_attachments: mail.has_attachments,
                 has_invite: mail.has_invite,
@@ -195,6 +197,7 @@ impl Mail {
             let time_changed = mail.timestamp_ms != grouped.timestamp_ms;
             mail.unread = grouped.unread;
             mail.starred = grouped.starred;
+            mail.urgent = grouped.urgent;
             mail.has_attachments = grouped.has_attachments;
             mail.has_invite = grouped.has_invite;
             mail.timestamp_ms = grouped.timestamp_ms;
@@ -207,6 +210,7 @@ impl Mail {
             let time_changed = mail.timestamp_ms != raw.timestamp_ms;
             mail.unread = raw.unread;
             mail.starred = raw.starred;
+            mail.urgent = raw.urgent;
             mail.has_attachments = raw.has_attachments;
             mail.has_invite = raw.has_invite;
             mail.beyond = raw.beyond;
@@ -226,6 +230,7 @@ impl Mail {
             let time_changed = self.timestamp_ms != raw.timestamp_ms;
             self.unread = raw.unread;
             self.starred = raw.starred;
+            self.urgent = raw.urgent;
             self.has_attachments = raw.has_attachments;
             self.has_invite = raw.has_invite;
             self.beyond = raw.beyond;
@@ -262,6 +267,7 @@ impl Mail {
             let time_changed = primary.timestamp_ms != raw.timestamp_ms;
             primary.unread = raw.unread;
             primary.starred = raw.starred;
+            primary.urgent = raw.urgent;
             primary.has_attachments = raw.has_attachments;
             primary.has_invite = raw.has_invite;
             primary.beyond = raw.beyond;

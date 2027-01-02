@@ -600,7 +600,7 @@ thread_local! {
 }
 
 /// What `tinted_for` reads: the colours it works from, and the light or dark and contrast.
-const TINTED_FROM: usize = 21 * 4 + 2;
+const TINTED_FROM: usize = 22 * 4 + 2;
 
 /// `theme.tinted_for(tint)`, worked out again only when `theme` or `tint` differs from one
 /// before. What is kept is the colours it changes; the rest are `theme`'s own.
@@ -622,6 +622,7 @@ fn tinted_once(theme: Theme, tint: Tint) -> Theme {
         theme.focus,
         theme.control_edge,
         theme.rose,
+        theme.error,
         theme.amber,
         theme.kbd_border,
         theme.tints[0],
@@ -1317,6 +1318,7 @@ impl Theme {
             violet: row.violet,
             amber: row.amber,
             rose: row.rose,
+            error: row.error,
             focus: row.focus,
             tints: row.tints,
             on_tint: row.on_tint,
@@ -1406,6 +1408,7 @@ impl Theme {
             violet: mark(self.violet),
             amber: mark(self.amber),
             rose: mark(self.rose),
+            error: mark(self.error),
             focus: readable_at(
                 self.focus,
                 &grounds,
