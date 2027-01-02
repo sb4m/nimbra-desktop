@@ -114,15 +114,16 @@ mod tests {
         let layout = Layout::from_size_align(SIZE, 8).expect("a layout");
         let before = own();
         // SAFETY: written within its size, then freed with the layout it was made with.
-        unsafe {
+        let peak = unsafe {
             let block = Memory.alloc(layout);
             assert!(!block.is_null());
             block.write_bytes(1, SIZE);
-            assert!(own() > before + 200 * LARGE as u64);
+            let peak = own();
+            assert!(peak > before + 200 * LARGE as u64);
             Memory.dealloc(block, layout);
-        }
-        // The other tests allocate meanwhile.
-        assert!(own() < before + 150 * LARGE as u64);
+            peak
+        };
+        assert!(peak.saturating_sub(own()) > 200 * LARGE as u64);
     }
 
     #[test]
@@ -131,20 +132,57 @@ mod tests {
         // SAFETY: each size is the block's own layout when it is read, changed and freed.
         unsafe {
             let mut block = Memory.alloc(layout);
+            assert!(!block.is_null());
             for i in 0..1000 {
                 block.add(i).write(i as u8);
             }
-            for bytes in [LARGE - 1, LARGE, 3 * LARGE + 5, LARGE + 1, 1000] {
+            let mut tail = false;
+            for bytes in [
+                LARGE - 1,
+                LARGE,
+                LARGE + 16,
+                3 * LARGE + 5,
+                LARGE + 16,
+                1000,
+            ] {
                 block = Memory.realloc(block, layout, bytes);
                 assert!(!block.is_null());
                 layout = Layout::from_size_align(bytes, 8).expect("a layout");
                 assert!((0..1000).all(|i| block.add(i).read() == i as u8), "{bytes}");
+                if tail && bytes >= LARGE + 16 {
+                    assert!(
+                        (0..16).all(|i| block.add(LARGE + i).read() == (i + 1) as u8),
+                        "{bytes}"
+                    );
+                }
+                if !tail && bytes >= LARGE + 16 {
+                    for i in 0..16 {
+                        block.add(LARGE + i).write((i + 1) as u8);
+                    }
+                    tail = true;
+                }
             }
             Memory.dealloc(block, layout);
+
             let zero = Layout::from_size_align(LARGE, 8).expect("a layout");
             let block = Memory.alloc_zeroed(zero);
+            assert!(!block.is_null());
             assert!((0..LARGE).all(|i| block.add(i).read() == 0));
             Memory.dealloc(block, zero);
+
+            let aligned = Layout::from_size_align(LARGE, 8192).expect("a layout");
+            let block = Memory.alloc(aligned);
+            assert!(!block.is_null());
+            assert_eq!(block.align_offset(8192), 0);
+            block.write(0x42);
+            block.add(LARGE - 1).write(0x24);
+            let grown = Layout::from_size_align(2 * LARGE, 8192).expect("a layout");
+            let block = Memory.realloc(block, aligned, grown.size());
+            assert!(!block.is_null());
+            assert_eq!(block.align_offset(8192), 0);
+            assert_eq!(block.read(), 0x42);
+            assert_eq!(block.add(LARGE - 1).read(), 0x24);
+            Memory.dealloc(block, grown);
         }
     }
 }
