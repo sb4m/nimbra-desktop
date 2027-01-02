@@ -382,6 +382,9 @@ impl Nimbra {
         self.list_cursor = false;
         // Nothing is open in a mailbox just shown: the reader waits to be asked.
         self.reader_idle = true;
+        self.stepped = 0;
+        self.stepped_in = None;
+        self.prefetch_owed = false;
         // Unread, if it is on, is come back to, the mailbox picked again too.
         self.let_go_read();
         // Its row lit for Space comes into view.
@@ -1255,10 +1258,11 @@ impl Nimbra {
     /// only what is not there yet from the server, saved for after a restart.
     pub(super) fn prefetch(&mut self, cx: &mut Context<Self>) {
         const WORKERS: usize = 4;
-        if self.connection.is_none() {
+        if self.connection.is_none() || self.status != Status::Ready {
             return;
         }
-        if self.prefetching || self.status != Status::Ready {
+        if self.prefetching {
+            self.prefetch_owed = true;
             return;
         }
         // Each thread with its own account's connection (All inboxes mixes accounts).
@@ -1267,15 +1271,19 @@ impl Nimbra {
         let mut sources = Vec::new();
         // The top few and those beside the open one only, not the next few that are missing:
         // each check would fetch more.
-        let mut rows = self.rows_beside();
+        let mut rows = if !self.reader_waits() && self.opened.is_some() {
+            self.rows_beside()
+        } else {
+            Vec::new()
+        };
         for i in self.own_rows().into_iter().take(PREFETCH_AHEAD) {
             if !rows.contains(&i) {
                 rows.push(i);
             }
         }
         for i in rows {
-            if i == self.selected {
-                continue; // the one on show is loaded by itself
+            if i == self.selected || self.too_large_at(i) {
+                continue; // the one on show is loaded by itself; too-large stays skipped
             }
             if let Some(mail) = self.mails.get(i).filter(|mail| !mail.loaded)
                 && let (Some(id), Some(client)) = (mail.id.clone(), self.client_at(i))
@@ -1290,6 +1298,7 @@ impl Nimbra {
             return;
         }
         self.prefetching = true;
+        self.prefetch_owed = false;
         let view = self.mailbox;
         let generation = self.account_gen;
         cx.spawn(async move |this, cx| {
@@ -1363,6 +1372,7 @@ impl Nimbra {
                             }
                         }
                         Err(error) if error.is::<mail::SignedOut>() => {
+                            this.prefetch_owed = false;
                             this.fail(error, cx);
                             return;
                         }
@@ -1376,6 +1386,9 @@ impl Nimbra {
                     this.cache.insert(view, this.listed_light());
                     this.persist(cx);
                     cx.notify();
+                }
+                if std::mem::take(&mut this.prefetch_owed) && this.mailbox == view {
+                    this.prefetch(cx);
                 }
             })
             .ok();
@@ -4376,6 +4389,8 @@ impl Nimbra {
         let Some(thread) = self.mails.get(self.selected).map(|m| self.thread_key(m)) else {
             return;
         };
+        let list = (self.account_id.clone(), self.mailbox);
+        let same_list = self.stepped_in.as_ref() == Some(&list);
         // The one left opens as it first showed, next time.
         if self.opened.as_ref() != Some(&thread) {
             // Shown in its own formatting for a search's sake only (`open_found`): no more.
@@ -4383,13 +4398,19 @@ impl Nimbra {
                 self.original = false;
             }
             if let Some(left) = self.opened.replace(thread) {
-                self.stepped = self.step_from(&left);
+                self.stepped = if same_list { self.step_from(&left) } else { 0 };
                 self.first_look(&left);
+            } else {
+                self.stepped = 0;
             }
+            self.stepped_in = Some(list);
             // An answer asked for in the one left is not for this one.
             self.answer_on_load.take_if(|answer| answer.here.is_none());
             // Already here (kept): opened where the search found its words.
             self.open_found(self.selected);
+        } else if !same_list {
+            self.stepped = 0;
+            self.stepped_in = Some(list);
         }
         self.read_beside(cx);
         self.fetch_beside(cx);
@@ -4531,6 +4552,19 @@ impl Nimbra {
             .collect()
     }
 
+    /// Whether `row` is already known to be too large to read (`BodyFailure::TooLarge`).
+    fn too_large_at(&self, row: usize) -> bool {
+        self.mails.get(row).is_some_and(|mail| {
+            mail.id.as_ref().is_some_and(|id| {
+                matches!(
+                    self.body_why
+                        .get(&(id.clone(), self.account_of(mail).to_string())),
+                    Some(BodyFailure::TooLarge)
+                )
+            })
+        })
+    }
+
     /// Has `prefetch` read those of `rows_beside` that are not kept on this Mac from the
     /// server, once the open one has been on show for a moment: a list gone through quickly
     /// asks for none of them.
@@ -4539,8 +4573,14 @@ impl Nimbra {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(BESIDE_AFTER).await;
             this.update(cx, |this, cx| {
-                let missing = |row: &usize| !this.mails[*row].loaded;
-                if this.opened == opened && this.rows_beside().iter().any(missing) {
+                let missing = |row: &usize| {
+                    this.mails.get(*row).is_some_and(|mail| !mail.loaded)
+                        && !this.too_large_at(*row)
+                };
+                if !this.reader_waits()
+                    && this.opened == opened
+                    && this.rows_beside().iter().any(missing)
+                {
                     this.prefetch(cx);
                 }
             })

@@ -1593,6 +1593,8 @@ pub struct Nimbra {
     opened: Option<ThreadKey>,
     /// Which way it was come to from the one before (`step_from`).
     stepped: isize,
+    /// The account and mailbox `opened` was last seen in, so stepping never carries across lists.
+    stepped_in: Option<(String, View)>,
     /// The display the main window is on (`popup::display_of`).
     display: Option<gpui::DisplayId>,
     /// Changes to other mailboxes than the one on screen, until they list them (`pending`).
@@ -2212,6 +2214,8 @@ pub struct Nimbra {
     search_opened: Option<Mail>,
     /// A background fetch of thread contents is running.
     prefetching: bool,
+    /// Another `prefetch` was asked for while one was running, to run once it finishes.
+    prefetch_owed: bool,
     /// The encrypted on-disk mail store, once opened (real mail only).
     store: Option<Arc<crate::store::Store>>,
     /// Per account id: where the new-mail check last read its change feed from. Kept across
@@ -3069,6 +3073,7 @@ impl Nimbra {
             },
             cache: HashMap::new(),
             prefetching: false,
+            prefetch_owed: false,
             open_when_listed: None,
             search_opened: None,
             account_id: String::new(),
@@ -3377,6 +3382,7 @@ impl Nimbra {
             picked_attachments: Default::default(),
             opened: None,
             stepped: 0,
+            stepped_in: None,
             display: None,
             pending: Default::default(),
             store: None,
