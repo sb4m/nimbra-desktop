@@ -367,6 +367,10 @@ thread_local! {
     /// The main window, to bring back when the Dock icon is clicked.
     pub(crate) static MAIN_WINDOW: std::cell::Cell<Option<gpui::AnyWindowHandle>> =
         const { std::cell::Cell::new(None) };
+    /// Whether the menu bar has been built yet: deferred on macOS until after the main window
+    /// opens, so deferred `apply_shortcuts` calls at launch do not build it early.
+    static MENUS_READY: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(!cfg!(target_os = "macos")) };
 }
 
 /// The main window, with its app.
@@ -811,12 +815,15 @@ fn app_menus() -> Vec<gpui::Menu> {
 /// a shortcut or the language changes.
 pub fn apply_shortcuts(cx: &mut App) {
     bind_shortcuts(cx);
-    set_menus(cx);
+    if MENUS_READY.get() {
+        set_menus(cx);
+    }
 }
 
 /// The menu bar and the Dock icon's menu, with the shortcuts as they are now.
 fn set_menus(cx: &mut App) {
     cx.set_menus(app_menus());
+    integration::reapply_menu_checks();
     cx.set_dock_menu(dock_menu());
 }
 
@@ -1036,6 +1043,9 @@ fn main() {
         crate::theme::set_colors(settings.theme_colors);
         crate::theme::set_custom(settings.custom_colors.clone());
         crate::scrollbars::init();
+        // Load the tray's saved preferences before opening the window so the badge and
+        // settings backup see them, even while installing the icon itself waits on macOS.
+        tray::load_prefs();
         // The menu bar and the tray icon first: opened at login (`--background`) with Nimbra
         // kept in the tray, it starts there, checking for mail, with no window
         // (`tray::start_away`). A Mac has no tray to keep it in but always hides the window:
@@ -1063,6 +1073,7 @@ fn main() {
         cx.spawn(async move |cx| {
             cx.background_executor().timer(MENUS_AFTER).await;
             cx.update(|cx| {
+                MENUS_READY.set(true);
                 set_menus(cx);
                 tray::install();
             });
