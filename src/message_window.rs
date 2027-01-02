@@ -1278,6 +1278,14 @@ impl Render for MessageWindow {
                 "Mail"
             })
             .track_focus(&self.focus)
+            // 1 to 9 put a label on, as in the main window.
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if !this.owner.read(cx).menu_open()
+                    && let Some(number) = labels::number_pressed(event, window, cx)
+                {
+                    this.on_thread(window, cx, |n, _, cx| n.number_label(number, cx));
+                }
+            }))
             .on_action(cx.listener(|this, _: &ToggleOriginal, _, cx| this.toggle_original(cx)))
             .on_action(
                 cx.listener(|this, _: &FindInMessage, window, cx| this.find_in_mail(window, cx)),
@@ -1453,6 +1461,15 @@ impl Render for MessageWindow {
             ))
             // N: the conversation's note, written in this window.
             .on_action(cx.listener(|this, _: &AddNote, _, cx| this.edit_note(cx)))
+            // ⇧R: on the Reply later pile, or off it.
+            .on_action(cx.listener(|this, _: &ReplyLater, _, cx| {
+                if this.from_file {
+                    return;
+                }
+                let (account, key) = (this.account.clone(), this.key.clone());
+                this.owner
+                    .update(cx, |n, cx| n.toggle_later_key(&account, &key, cx));
+            }))
             // Z, ⌘Z and Edit › Undo, as in the main window: a reply discarded here comes back
             // here.
             .on_action(

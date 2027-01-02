@@ -131,6 +131,7 @@ fn at_once(nimbra: &mut Nimbra, action: Action, cx: &mut Context<Nimbra>) {
                 hint: String::new(),
                 until_ms: 4_102_444_800_000,
                 no_reply: false,
+                keep: false,
             };
             nimbra.snooze(choice, cx)
         }
@@ -269,9 +270,9 @@ fn state(nimbra: &mut Nimbra, ids: &[String]) -> Vec<String> {
             let what = format!("pending {view:?} of {}", mails.len());
             let account_of = |m: &Mail| m.account.clone().unwrap_or_else(|| shown.clone());
             let (keep, every) = (|_: &Mail| false, |_: &str| true);
-            nimbra
-                .pending
-                .apply(view, &shown, &mut mails, false, keep, account_of, every);
+            nimbra.pending.apply(
+                view, &shown, &mut mails, false, false, keep, account_of, every,
+            );
             add(&mut said, &what, mails.iter().map(row).enumerate());
         }
     }

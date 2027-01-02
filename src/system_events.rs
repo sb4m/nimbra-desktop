@@ -524,6 +524,11 @@ impl Nimbra {
         crate::notify::refresh_settings();
         self.update_badge();
         self.apply_theme(cx);
+        // One reader for the whole process: in the tests it would be the first app's, woken on
+        // another test's thread once its own had ended. They call `on_system_event`.
+        if cfg!(test) {
+            return;
+        }
         let Some(mut events) = crate::integration::take_events() else {
             return;
         };
@@ -643,7 +648,7 @@ impl Nimbra {
             Event::DisplayOptions => self.display_options_changed(cx),
             #[cfg(target_os = "windows")]
             Event::Wallpaper => self.notify_sidebar(cx),
-            Event::Notes | Event::ColorRules => cx.refresh_windows(),
+            Event::Notes | Event::ColorRules | Event::ReplyLater => cx.refresh_windows(),
             Event::SmartMailboxes => self.smart_changed(cx),
             Event::Appearance => self.apply_theme(cx),
             // Settings says when macOS has turned these off.
@@ -1048,8 +1053,9 @@ impl Nimbra {
                 && m.account.as_ref().unwrap_or(&self.account_id) == &account
         };
         let kept = self.cache.values().flatten().find(|m| is(m)).cloned();
-        let arrived = self.pending.rows_of(&account, &thread).next().cloned();
+        let arrived = self.pending.row_of(&account, &thread);
         let Some(mut mail) = arrived.or(kept) else {
+            self.reminder_follows(&account, &thread, change);
             self.sync_thread(client, account, thread, change, false, cx);
             return;
         };

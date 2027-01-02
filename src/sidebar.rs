@@ -42,7 +42,8 @@ impl Nimbra {
     /// the same Space and account came in since (made here, or on the server) and grows
     /// into its place (`label_arriving`). Not the first list drawn there, nor a Space's
     /// page beside the one shown while it slides, nor with Reduce Motion.
-    fn see_labels(&self) {
+    /// Labels hidden from the sidebar are not drawn: one shown again comes in too.
+    fn see_labels(&self, bar: &keyboard::Sidebar) {
         if self.sidebar_preview {
             return;
         }
@@ -52,11 +53,13 @@ impl Nimbra {
             self.settings.active_space_id(),
             if every { "" } else { self.account_id.as_str() }
         );
-        let rows: HashSet<String> = if every {
-            self.every_labels.iter().map(every_label_key).collect()
-        } else {
-            self.labels.iter().map(|l| l.id.clone()).collect()
-        };
+        let rows: HashSet<String> = (bar.label_tree().into_iter())
+            .filter_map(|label| match label.view.base() {
+                View::Label(index) if every => self.every_labels.get(index).map(every_label_key),
+                View::Label(index) => self.labels.get(index).map(|l| l.id.clone()),
+                _ => None,
+            })
+            .collect();
         let mut seen = self.labels_seen.borrow_mut();
         let seen = &mut *seen;
         seen.arriving.retain(|_, (at, _)| at.elapsed() < FOLD);
@@ -549,6 +552,10 @@ impl Nimbra {
             order: &self.settings.sidebar_order,
             hidden: &self.settings.sidebar_hidden,
             revealing: &self.revealing,
+            leaving: (self.labels_leaving.iter())
+                .filter(|(_, (at, _))| at.elapsed() < FOLD)
+                .map(|(entry, (_, n))| (entry.clone(), *n))
+                .collect(),
             scheduled: self.waiting_count() > 0,
             screener: self.screened_count() > 0,
             subscriptions: !self.in_empty_space(),
@@ -566,6 +573,8 @@ impl Nimbra {
                 .map(|m| m.id)
                 .collect(),
             smart_open: self.smart_shown().map(|m| m.id.clone()),
+            later: self.later_shown() || self.later_count() > 0,
+            later_open: self.later_shown(),
         }
     }
 
@@ -749,15 +758,51 @@ impl Nimbra {
         cx: &mut Context<Self>,
     ) {
         self.mark_hidden(row, hidden);
+        self.finish_hidden_change(cx);
+    }
+
+    /// Hides `account`'s label `id` from the sidebar, or shows it again.
+    pub(super) fn set_label_hidden(
+        &mut self,
+        account: &str,
+        id: &str,
+        hidden: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.mark_label_hidden(keyboard::hidden_labels_key(account), id, hidden);
+        self.finish_hidden_change(cx);
+    }
+
+    /// Saves a hide/show change, redraws, and schedules the end-of-fold redraw when a label
+    /// is shrinking away (`labels_leaving`).
+    fn finish_hidden_change(&mut self, cx: &mut Context<Self>) {
         self.save_settings(cx);
         cx.notify();
+        // A label hidden shrinks away (`labels_leaving`); then its row leaves the keys' too.
+        if !self.labels_leaving.is_empty() {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(FOLD).await;
+                this.update(cx, |_, cx| cx.notify()).ok();
+            })
+            .detach();
+        }
     }
 
     /// `set_hidden` without saving (Settings saves once it is done). The inbox only while
     /// it can be (`keyboard::Sidebar::can_hide`).
     pub(super) fn mark_hidden(&mut self, row: impl Into<Listed>, hidden: bool) {
         let row = row.into();
-        if !self.sidebar_now().can_hide(row) {
+        let (can, label) = {
+            let bar = self.sidebar_now();
+            let label = row.view().and_then(|view| bar.label_hide_entry(view));
+            (bar.can_hide(row), label)
+        };
+        if !can {
+            return;
+        }
+        // A label among its account's own, by id (`keyboard::Sidebar::hidden_key`).
+        if let Some((key, id)) = label {
+            self.mark_label_hidden(key, &id, hidden);
             return;
         }
         // Every account's is hidden with each account's own.
@@ -767,6 +812,36 @@ impl Nimbra {
         self.settings.sidebar_hidden.retain(|h| h != name);
         if hidden {
             self.settings.sidebar_hidden.push(name.to_string());
+        }
+    }
+
+    /// Whether `account`'s label `id` is hidden from the sidebar.
+    pub(super) fn label_hidden(&self, account: &str, id: &str) -> bool {
+        (self
+            .settings
+            .sidebar_order
+            .get(&keyboard::hidden_labels_key(account)))
+        .is_some_and(|ids| ids.iter().any(|h| h == id))
+    }
+
+    /// Hides the label `id` among those kept under `key` (`keyboard::hidden_labels_key`),
+    /// or shows it again, without saving (as `mark_hidden`).
+    fn mark_label_hidden(&mut self, key: String, id: &str, hidden: bool) {
+        self.labels_leaving.retain(|_, (at, _)| at.elapsed() < FOLD);
+        let entry = (key.clone(), id.to_string());
+        if hidden && !crate::system::reduces_motion() {
+            self.fold_gen += 1;
+            (self.labels_leaving).insert(entry, (std::time::Instant::now(), self.fold_gen));
+        } else {
+            self.labels_leaving.remove(&entry);
+        }
+        let ids = self.settings.sidebar_order.entry(key.clone()).or_default();
+        ids.retain(|h| h != id);
+        if hidden {
+            ids.push(id.to_string());
+        }
+        if ids.is_empty() {
+            self.settings.sidebar_order.remove(&key);
         }
     }
 
@@ -795,10 +870,14 @@ impl Nimbra {
     pub(super) fn reset_sidebar_section(&mut self, section: &'static str, cx: &mut Context<Self>) {
         let bar = self.sidebar_now();
         let key = bar.order_key(section);
+        let hidden = bar.hidden_key(section);
         let all: Vec<&'static str> = (bar.arranged(section).into_iter())
             .filter_map(Listed::name)
             .collect();
         self.settings.sidebar_order.remove(&key);
+        if keyboard::lists_labels(section) {
+            self.settings.sidebar_order.remove(&hidden);
+        }
         self.settings
             .sidebar_hidden
             .retain(|h| !all.contains(&h.as_str()));
@@ -872,6 +951,7 @@ impl Nimbra {
             SidebarRow::Mailbox(view) => self.select_mailbox(view, cx),
             SidebarRow::Subscriptions => self.show_subscriptions(cx),
             SidebarRow::Smart(id) => self.open_smart(&id, cx),
+            SidebarRow::ReplyLater => self.open_later(cx),
             SidebarRow::Account(id) => self.show_account(id, cx),
             SidebarRow::Spaces => self.open_band_item(cx),
             SidebarRow::Settings => self.open_shown_account_settings(cx),
@@ -980,7 +1060,7 @@ impl Nimbra {
 
     /// While the sidebar is hidden, follows the pointer to bring it in and send it away.
     pub(super) fn watch_edge(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.sidebar_open || self.watching_edge {
+        if self.sidebar_open || self.watching_edge || !window.is_window_active() {
             return;
         }
         self.watching_edge = true;
@@ -1434,6 +1514,7 @@ impl Nimbra {
             || cx.has_active_drag()
             || self.folding.values().any(|(at, _)| folds(at))
             || self.label_folding.values().any(|(at, _)| folds(at))
+            || self.labels_leaving.values().any(|(at, _)| folds(at))
             || self
                 .labels_seen
                 .borrow()
@@ -1588,8 +1669,14 @@ impl Nimbra {
             said = Some(crate::a11y::spoken_join(said.into_iter().chain([quiet])).into());
         }
         let after = muted_after(t, fold, muted);
+        // Hidden from the sidebar, but shown for now (its section's "2 hidden") or open:
+        // faded, as a hidden mailbox is.
+        let hidden = (selected || !self.revealing.is_empty())
+            && role.is_none()
+            && self.sidebar_now().is_hidden(view);
         let row = nav_in(t, icon_name, &shown, count, selected, tint, indent, after)
             .when(unread, bold)
+            .when(hidden, |d| d.opacity(0.5))
             .id(("mailbox", view_key(view)))
             .debug_selector(move || format!("sidebar-label-{}", view_key(view)))
             // Its whole name, as deep in the tree as it is drawn in (`level` at the top of its
@@ -1658,6 +1745,19 @@ impl Nimbra {
             None => self.every_labels.get(index).map(every_label_key),
         };
         let arriving = key.and_then(|key| self.label_arriving(&key));
+        // Just hidden (or inside one that was): it shrinks away, the rows below gliding up.
+        let leaving = (self.labels_leaving.values())
+            .any(|(at, _)| at.elapsed() < FOLD)
+            .then(|| self.sidebar_now().leaving(view))
+            .flatten();
+        if let Some(n) = leaving {
+            let id = (
+                "label-leave-row",
+                n.wrapping_mul(1_000_003) ^ view_key(view),
+            );
+            let row = folding_row(row, id, false, NAV_ROW);
+            return self.fold_row(section, kept, view_key(view), row);
+        }
         let row = match (moving, arriving) {
             (Some((open, n)), _) => folding_row(
                 row,
@@ -1785,8 +1885,8 @@ impl Nimbra {
         // row: `cursor_on`), mint while a search is on and you are elsewhere. Neither while
         // the finder is open over it: that shows where you are.
         let shown = !self.finder_open;
-        // A smart mailbox's search is its own: the field stays free for another.
-        let searching = !self.query.is_empty() && self.smart_shown().is_none();
+        // A smart mailbox's search is its own, as Reply later's: the field stays free for another.
+        let searching = !self.query.is_empty() && !self.named_list();
         let on = shown && self.mailbox.base() == View::Search && searching;
         let focused = shown && cursor == Some(&SidebarRow::Search);
         let key = crate::shortcuts::label("focus-search");
@@ -1863,9 +1963,9 @@ impl Nimbra {
     ) -> (AnyElement, Option<SidebarRow>) {
         let tinted = self.sidebar_tinted(t);
         let t = &tinted;
-        self.see_labels();
         // Once a draw: it copies every label's id and name.
         let bar = self.sidebar_now();
+        self.see_labels(&bar);
         let cursor = (self.pane == Pane::Sidebar)
             .then(|| {
                 let rows = bar.rows();
@@ -1923,7 +2023,7 @@ impl Nimbra {
             self.section_toggle(t, "accounts", t!("sidebar-section-accounts"), &cursor, cx)
         });
         // A smart mailbox is marked itself, not the accounts it looks in.
-        let smart = self.smart_shown().is_some();
+        let smart = self.named_list();
         let every_shown = self.mailbox.is_every() && !smart;
         let account_rows: Vec<AnyElement> = if many {
             self.settings
@@ -2256,6 +2356,58 @@ impl Nimbra {
         } else {
             (Vec::new(), label_lines)
         };
+        // "2 hidden": shows the section's hidden mailboxes (or labels) for now, or hides them again.
+        let hidden_row = |key: &'static str, cx: &Context<Self>| -> Option<AnyElement> {
+            let count = bar.hidden_rows(key).len();
+            // Settings › Appearance › Sidebar can leave it out.
+            if count == 0 || !self.section_open(key) || !self.sidebar_prefs.hidden_row {
+                return None;
+            }
+            let showing = self.revealing.contains(&key);
+            Some(
+                // Drawn as a mailbox row is, so it is the same size as those around it.
+                nav(
+                    t,
+                    "eye",
+                    &if showing {
+                        t!("sidebar-hide-again").to_string()
+                    } else {
+                        t!("sidebar-hidden", n = count).to_string()
+                    },
+                    None,
+                    false,
+                    Some(if showing { t.text3 } else { t.text2 }),
+                )
+                .id(("sidebar-hidden", view_key_for_section(key)))
+                // Its words, and whether the hidden mailboxes show for now.
+                .role(gpui::Role::Button)
+                .aria_label(if showing {
+                    t!("sidebar-hide-again")
+                } else {
+                    t!("sidebar-hidden", n = count)
+                })
+                .aria_expanded(showing)
+                // Right-click: show one of them again, or them all, or Settings.
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                        this.menu_at =
+                            (from_screen(event.position.x), from_screen(event.position.y));
+                        this.menu_dismissed = None;
+                        this.toggle_menu(Menu::Hidden(key), window, cx);
+                    }),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.revealing.contains(&key) {
+                        this.revealing.retain(|s| *s != key);
+                    } else {
+                        this.revealing.push(key);
+                    }
+                    cx.notify();
+                }))
+                .into_any_element(),
+            )
+        };
         let of_accounts: Vec<AnyElement> = if bar.every {
             let accounts: Vec<nimbra_core::settings::AccountRef> =
                 self.settings.space_accounts().cloned().collect();
@@ -2287,6 +2439,7 @@ impl Nimbra {
                         .child(title)
                         .children(head)
                         .children(rows)
+                        .children(hidden_row(section, cx))
                         .into_any_element()
                 })
                 .collect()
@@ -2309,7 +2462,7 @@ impl Nimbra {
             let title = self.title(view);
             // The Subscriptions page is over it: that one's row is lit.
             let selected = self.mailbox == view && !bar.subscriptions_open;
-            // Its count is its unread (not Drafts' or Scheduled's total). Spam keeps
+            // Its count is its unread (not Drafts', Scheduled's or Reminders' total). Spam keeps
             // its count but not the bold: unread there is almost always junk.
             let unread = count.is_some() && super::mailbox::in_split(view.base());
             let look: crate::glide::Look = {
@@ -2442,6 +2595,10 @@ impl Nimbra {
                     crate::scheduled_box::count(self.waiting_listed(view.is_every()).len()),
                 );
             }
+            // What waits there, every account's in both.
+            if view.base() == View::Reminders && !demo {
+                return ("bell", crate::scheduled_box::count(self.reminder_count()));
+            }
             if view.is_every() && !matches!(view.base(), View::Done | View::Files) {
                 let (icon_name, _) = look_own(view.base());
                 return (icon_name, self.every_count(view));
@@ -2507,62 +2664,33 @@ impl Nimbra {
             }
             rows
         };
-        // "2 hidden": shows the section's hidden mailboxes for now, or hides them again.
-        let hidden_row = |key: &'static str, cx: &Context<Self>| -> Option<AnyElement> {
-            let count = bar.hidden_rows(key).len();
-            // Settings › Appearance › Sidebar can leave it out.
-            if count == 0 || !self.section_open(key) || !self.sidebar_prefs.hidden_row {
-                return None;
-            }
-            let showing = self.revealing.contains(&key);
-            Some(
-                // Drawn as a mailbox row is, so it is the same size as those around it.
-                nav(
-                    t,
-                    "eye",
-                    &if showing {
-                        t!("sidebar-hide-again").to_string()
-                    } else {
-                        t!("sidebar-hidden", n = count).to_string()
-                    },
-                    None,
-                    false,
-                    Some(if showing { t.text3 } else { t.text2 }),
-                )
-                .id(("sidebar-hidden", view_key_for_section(key)))
-                // Its words, and whether the hidden mailboxes show for now.
-                .role(gpui::Role::Button)
-                .aria_label(if showing {
-                    t!("sidebar-hide-again")
-                } else {
-                    t!("sidebar-hidden", n = count)
-                })
-                .aria_expanded(showing)
-                // Right-click: show one of them again, or them all, or Settings.
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                        this.menu_at =
-                            (from_screen(event.position.x), from_screen(event.position.y));
-                        this.menu_dismissed = None;
-                        this.toggle_menu(Menu::Hidden(key), window, cx);
-                    }),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.revealing.contains(&key) {
-                        this.revealing.retain(|s| *s != key);
-                    } else {
-                        this.revealing.push(key);
-                    }
-                    cx.notify();
-                }))
-                .into_any_element(),
-            )
-        };
         let split_rows = section_rows("split");
-        let mailbox_rows = section_rows("mailbox");
+        // Reply later, first among the mailboxes while anything is on the pile.
+        let later_row = bar.later.then(|| {
+            let (title, open) = (t!("reply-later-title"), bar.later_open);
+            let waiting = self.later_count();
+            let count = (waiting > 0).then(|| waiting.to_string());
+            let said = count_said(count.as_deref(), false);
+            let row = nav(t, "reply", &title, count, open, None)
+                .id("sidebar-reply-later")
+                .debug_selector(|| "sidebar-reply-later".into())
+                .map(|d| tree_item(d, title, level("mailbox"), open, said))
+                .map(|d| self.keyed_row(d, &cursor, &SidebarRow::ReplyLater))
+                .press(t)
+                .on_click(cx.listener(|this, _, _, cx| this.open_later(cx)));
+            let row = self
+                .cursor_on(row, t, &cursor, SidebarRow::ReplyLater, open, NAV_RADIUS)
+                .into_any_element();
+            self.fold_row("mailbox", open, 932, row)
+        });
+        let mailbox_rows: Vec<AnyElement> = (later_row.flatten().into_iter())
+            .chain(section_rows("mailbox"))
+            .collect();
         let split_hidden = hidden_row("split", cx);
         let mailbox_hidden = hidden_row("mailbox", cx);
+        let mut labels_hidden = (!bar.every && !demo)
+            .then(|| hidden_row("labels", cx))
+            .flatten();
 
         // The sample mail's own rows (screenshots), as a mailbox's are drawn and named.
         let demo_row = |id: usize,
@@ -2768,6 +2896,8 @@ impl Nimbra {
                     .children(label_lines.into_iter().filter_map(|line| {
                         self.label_in_view(t, line, false, say_folder, &cursor, "labels", 2, cx)
                     }))
+                    // Folders and tags hidden are both the labels': after the tags, if any.
+                    .when(!bar.titled("tags"), |d| d.children(labels_hidden.take()))
             })
             // Proton Mail Bridge's labels: a section of their own, under its folders.
             .when_some(tags_toggle, |d, toggle| {
@@ -2804,6 +2934,7 @@ impl Nimbra {
                 .children(tag_lines.into_iter().filter_map(|line| {
                     self.label_in_view(t, line, flat, false, &cursor, "tags", 2, cx)
                 }))
+                .children(labels_hidden.take())
             })
             // The shared mailboxes: each one's row, then its folders.
             .when_some(shared_toggle, |d, toggle| {

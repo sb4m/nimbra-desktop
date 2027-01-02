@@ -216,6 +216,8 @@ use list::*;
 
 #[path = "note_card.rs"]
 mod note_card;
+#[path = "reply_later_run.rs"]
+mod reply_later_run;
 
 #[path = "person_card.rs"]
 mod person_card;
@@ -228,12 +230,18 @@ mod scam_card;
 #[path = "color_rule_sheet.rs"]
 mod color_rule_sheet;
 pub(crate) use color_rule_sheet::rule_sheet_bindings;
+#[cfg(test)]
+#[path = "ahead_tests.rs"]
+mod ahead_tests;
 #[path = "assistant_settings.rs"]
 mod assistant_settings;
 #[path = "assistant_setup.rs"]
 mod assistant_setup;
 #[path = "assistant_suggest.rs"]
 mod assistant_suggest;
+#[cfg(test)]
+#[path = "reply_later_tests.rs"]
+mod reply_later_tests;
 #[path = "row_tints.rs"]
 mod row_tints;
 #[path = "smart_mailbox_sheet.rs"]
@@ -481,6 +489,8 @@ actions!(
         AddLabel,
         /// N: the open conversation's note, to write or change (`note_card.rs`).
         AddNote,
+        /// On the Reply later pile, or off it (`reply_later_run.rs`).
+        ReplyLater,
         ReplyWith,
         Dismiss,
         Confirm,
@@ -1064,6 +1074,8 @@ struct Source {
     fallback_all: Vec<String>,
     /// The account the message is in (All inboxes): the reply goes out from it.
     account: Option<String>,
+    /// Other accounts and threads with this message in a combined row.
+    copies: Vec<(String, String)>,
     /// The conversation it is in, marked done once the answer is sent when Settings says
     /// so (`done_after_answer`).
     thread: Option<String>,
@@ -1089,6 +1101,27 @@ impl Source {
         )
     }
 
+    /// All combined copies have the latest message. An earlier one may be in only
+    /// part of the conversations.
+    fn copies(mail: &Mail, earlier: Option<&str>) -> Vec<(String, String)> {
+        mail.duplicates
+            .iter()
+            .filter_map(|copy| {
+                if let Some(id) = earlier {
+                    let id = crate::dedup::dedup_message_id(id)?;
+                    if !copy
+                        .all_message_ids()
+                        .iter()
+                        .any(|other| crate::dedup::dedup_message_id(other).as_ref() == Some(&id))
+                    {
+                        return None;
+                    }
+                }
+                Some((copy.account.clone()?, copy.id.clone()?))
+            })
+            .collect()
+    }
+
     /// The latest message of a thread.
     fn latest(mail: &Mail) -> Self {
         Source {
@@ -1101,6 +1134,7 @@ impl Source {
             fallback_to: mail.reply.as_ref().map(|(address, _)| address.clone()),
             fallback_all: mail.reply_all.clone(),
             account: mail.account.clone(),
+            copies: Self::copies(mail, None),
             thread: mail.id.clone(),
             nth: mail.earlier.len(),
             loaded: mail.loaded,
@@ -1129,6 +1163,7 @@ impl Source {
             fallback_to: None,
             fallback_all: Vec::new(),
             account: mail.account.clone(),
+            copies: Self::copies(mail, Some(&earlier.header.message_id)),
             thread: mail.id.clone(),
             nth: mail.earlier.len() - 1 - k,
             loaded: mail.loaded,
@@ -1398,6 +1433,8 @@ pub struct Nimbra {
     smart_sheet: Option<smart_mailbox_sheet::SmartSheet>,
     /// The smart mailbox last opened, and the search it was opened with (`smart_shown`).
     smart_open: Option<(crate::smart_mailboxes::SmartMailbox, String)>,
+    /// The Reply later pile, as this window lists and answers it (`reply_later_run.rs`).
+    later: reply_later_run::Later,
     /// What it said of each row listed, asked again each time the list is worked out.
     smart_judged: std::cell::RefCell<smart_mailbox_sheet::Judged>,
     /// How many unread each has, by id, and the count of them under way.
@@ -1579,6 +1616,10 @@ pub struct Nimbra {
     /// The conversation open in the reader, put back as it first shows once another is
     /// (`first_look`).
     opened: Option<ThreadKey>,
+    /// Which way it was come to from the one before (`step_from`).
+    stepped: isize,
+    /// The account and mailbox `opened` was last seen in, so stepping never carries across lists.
+    stepped_in: Option<(String, View)>,
     /// The display the main window is on (`popup::display_of`).
     display: Option<gpui::DisplayId>,
     /// Changes to other mailboxes than the one on screen, until they list them (`pending`).
@@ -1846,6 +1887,8 @@ pub struct Nimbra {
     /// The message window at the bottom (floats above the email, which is a native view)
     /// and the message it shows.
     notice_window: Option<menus::Floating<NoticeToast>>,
+    /// Height of fixed controls below the main window's notices, in design points.
+    bottom_notice_clearance: f32,
     /// A newer Nimbra, downloaded and checked, waiting to replace this one (`update.rs`).
     update_ready: Option<String>,
     /// Linux: a newer Nimbra the system can install, once asked to (`update_linux.rs`).
@@ -1944,6 +1987,8 @@ pub struct Nimbra {
     /// (`search_kept_first`): put in with the servers' answers (`with_found_here`), as it
     /// matches what they may not (any case and accent, words by their start).
     search_found_here: Option<(u64, Vec<Mail>)>,
+    /// The next page on disk for a search that also asks the servers.
+    search_cache: Option<kept::SearchCache>,
     /// The kept mail is still being looked through for a search, by its check
     /// (`search_kept_first`), and why no server answered it meanwhile (`load_failed`).
     search_here: Option<(u64, Option<SharedString>)>,
@@ -1992,6 +2037,9 @@ pub struct Nimbra {
     date_folds: date_folds::DateFolds,
     /// The label rows the sidebar last drew, and those that came in since (`see_labels`).
     labels_seen: std::cell::RefCell<sidebar::LabelsSeen>,
+    /// Labels just hidden from the sidebar, by (`keyboard::hidden_labels_key`, id): their
+    /// rows shrink away as they fade, with those inside them (`keyboard::Sidebar::leaving`).
+    labels_leaving: HashMap<(String, String), (std::time::Instant, usize)>,
     /// The tints the colour rules give the list's rows, remembered between frames.
     row_tints: std::cell::RefCell<row_tints::RowTints>,
     /// The same for labels folding the labels under them away and back, by fold key
@@ -2069,6 +2117,9 @@ pub struct Nimbra {
     /// Threads snoozed from a mailbox that keeps listing them (All Mail, Starred, a label,
     /// search results): what Undo puts back, as `Z` would for a row taken out.
     undo_in_place: Option<Vec<threads::InPlace>>,
+    /// Reminders on threads deleted or reported as spam since launch, each with its account:
+    /// set again if the thread is brought back (`reminder_follows`).
+    reminders_off: Vec<(String, Snooze)>,
     /// The last change Undo could take back when the list went to another mailbox, by
     /// thread (`keep_undo_away`).
     undo_away: Vec<threads::Away>,
@@ -2198,12 +2249,17 @@ pub struct Nimbra {
     search_opened: Option<Mail>,
     /// A background fetch of thread contents is running.
     prefetching: bool,
+    /// Another `prefetch` was asked for while one was running, to run once it finishes.
+    prefetch_owed: bool,
     /// The encrypted on-disk mail store, once opened (real mail only).
     store: Option<Arc<crate::store::Store>>,
     /// Per account id: where the new-mail check last read its change feed from. Kept across
     /// account switches so switching accounts never opens a notification blind window; an
     /// account is absent only until its first baseline look, or after clearing/signing out.
     notify_feeds: HashMap<String, String>,
+    /// Per account not shown: what its feed told of that is still to be done once its new
+    /// mail is listed. Kept until it is, in case that fails or runs out of time.
+    feeds_owed: HashMap<String, mailbox::Owed>,
     /// Per mailbox (by store record name): the change-feed point its listing is current
     /// to, so a refresh only fetches what changed since.
     synced_to: HashMap<String, String>,
@@ -2372,6 +2428,8 @@ pub struct Nimbra {
     /// The open Snooze menu's "Only if nobody replies" switch (off in each new menu, kept
     /// while it goes between its list and its calendar).
     snooze_alert: bool,
+    /// The same for its "Keep in inbox" switch.
+    snooze_keep: bool,
     /// The time a day picked in the Snooze menu's calendar comes back at (hour, minute).
     snooze_time: (u32, u32),
     /// The day last picked in the snooze calendar, while the menu is open.
@@ -2495,9 +2553,13 @@ pub struct Nimbra {
     /// The threads read under Unread since it was picked, still listed there
     /// (`ListLook::keep_read`).
     read_here: HashMap<String, HashSet<String>>,
-    /// The mailbox Unread stays on in once nothing is unread: it was picked there with
-    /// nothing unread, or has listed some. In another it goes back to All (`settle_unread`).
-    unread_in: Option<(String, View)>,
+    /// Unread stays on once nothing is unread, here and in the mailboxes shown after: it was
+    /// picked with nothing unread, or has listed some. Until then, where a count told of
+    /// unread mail that was not found, it goes back to All (`settle_unread`).
+    unread_settled: bool,
+    /// Unread is on, but not where the list is now: a search, or a mailbox whose mail is never
+    /// unread, lists all of it. On again in the next mailbox (`carry_unread`).
+    unread_aside: bool,
     /// What `reader_idle` and `list_cursor` were before an empty Unread left nothing open.
     unread_idled: Option<(bool, bool)>,
     /// The thread open before switching to Unread, and the one Unread opened in its place
@@ -3007,6 +3069,7 @@ impl Nimbra {
             server_search: None,
             search_heard: None,
             search_found_here: None,
+            search_cache: None,
             search_here: None,
             search_words: Vec::new(),
             finder_index: None,
@@ -3055,6 +3118,7 @@ impl Nimbra {
             },
             cache: HashMap::new(),
             prefetching: false,
+            prefetch_owed: false,
             open_when_listed: None,
             search_opened: None,
             account_id: String::new(),
@@ -3107,6 +3171,7 @@ impl Nimbra {
             file_pictures: Default::default(),
             settings_file: Default::default(),
             notice_window: None,
+            bottom_notice_clearance: 0.,
             suggest_window: None,
             contacts_scans: HashSet::new(),
             update_ready: crate::update::staged(),
@@ -3151,6 +3216,7 @@ impl Nimbra {
             folding: HashMap::new(),
             date_folds: Default::default(),
             labels_seen: Default::default(),
+            labels_leaving: HashMap::new(),
             row_tints: Default::default(),
             label_folding: HashMap::new(),
             filter_gen: 0,
@@ -3180,6 +3246,7 @@ impl Nimbra {
             waking: HashSet::new(),
             wake_failures: HashMap::new(),
             undo_in_place: None,
+            reminders_off: Vec::new(),
             undo_away: Vec::new(),
             undo_quick: None,
             quick_behind: Vec::new(),
@@ -3277,6 +3344,7 @@ impl Nimbra {
             rule_sheet: None,
             smart_sheet: None,
             smart_open: None,
+            later: Default::default(),
             smart_counts: HashMap::new(),
             smart_judged: Default::default(),
             smart_counting: Default::default(),
@@ -3361,10 +3429,13 @@ impl Nimbra {
             all_files: Default::default(),
             picked_attachments: Default::default(),
             opened: None,
+            stepped: 0,
+            stepped_in: None,
             display: None,
             pending: Default::default(),
             store: None,
             notify_feeds: HashMap::new(),
+            feeds_owed: HashMap::new(),
             synced_to: HashMap::new(),
             counts: HashMap::new(),
             labels: Vec::new(),
@@ -3420,6 +3491,7 @@ impl Nimbra {
             snooze_reopen: None,
             snooze_anchor: Default::default(),
             snooze_alert: false,
+            snooze_keep: false,
             snooze_time: (9, 0),
             snooze_day: None,
             snooze_keys: None,
@@ -3483,7 +3555,8 @@ impl Nimbra {
             unread_only: false,
             unread_held: None,
             read_here: HashMap::new(),
-            unread_in: None,
+            unread_settled: false,
+            unread_aside: false,
             unread_idled: None,
             unread_return: None,
             removed_by: HashMap::new(),
@@ -4171,11 +4244,20 @@ impl Nimbra {
             this.new_label = Some(input);
         }
         // NIMBRA_SCREEN=smart, smart-open, smart-new, smart-edit: smart mailboxes in the
-        // sidebar, one of them open, and the sheet one is made or changed in.
+        // sidebar, one of them open, and the sheet one is made or changed in. smart-groups:
+        // one with a group of conditions, open and in the sheet.
         if screen.starts_with("smart") {
-            crate::smart_mailboxes::show_sample(crate::smart_mailboxes::samples());
+            let mut samples = crate::smart_mailboxes::samples();
+            if screen == "smart-groups" {
+                samples.push(crate::smart_mailboxes::grouped_sample());
+            }
+            crate::smart_mailboxes::show_sample(samples);
             this.refresh_smart_counts(cx);
             match screen.as_str() {
+                "smart-groups" => {
+                    this.open_smart("services", cx);
+                    this.open_smart_sheet(Some("services".into()), cx);
+                }
                 "smart-open" => this.open_smart("launch", cx),
                 "smart-new" => this.open_smart_sheet(None, cx),
                 "smart-edit" => this.open_smart_sheet(Some("launch".into()), cx),
@@ -4219,6 +4301,8 @@ impl Nimbra {
         }
         this.watch_news(cx);
         cx.background_spawn(async { crate::notes::load() }).detach();
+        cx.background_spawn(async { crate::reply_later::load() })
+            .detach();
         cx.background_spawn(async { crate::color_rules_kept::load() })
             .detach();
         cx.background_spawn(async { crate::smart_mailboxes::load() })
@@ -4418,6 +4502,7 @@ impl Nimbra {
             View::Trash => t!("app-view-trash"),
             View::Search => match self.smart_shown() {
                 Some(mailbox) => mailbox.name.clone().into(),
+                None if self.later_shown() => t!("reply-later-title"),
                 None => t!("app-view-search"),
             },
             View::Label(_) => self.label_title(view, self.label_holders()),
@@ -5033,7 +5118,9 @@ impl Nimbra {
     /// copies stay in their inboxes on the server, and are hidden here meanwhile.
     fn snoozed_emails(&self) -> HashMap<crate::dedup::EmailKey, Vec<&str>> {
         let mut emails: HashMap<_, Vec<&str>> = HashMap::new();
-        for snooze in self.snoozed.iter().chain(&self.snoozed_elsewhere) {
+        let all = self.snoozed.iter().chain(&self.snoozed_elsewhere);
+        // One kept in place hides nothing: its thread is still listed.
+        for snooze in all.filter(|s| !s.keep) {
             if let Some(email) = crate::dedup::EmailKey::of_row(&snooze.mail) {
                 let owner = threads::owner_of(snooze, &self.account_id);
                 emails.entry(email).or_default().push(owner);
@@ -5118,51 +5205,24 @@ impl Nimbra {
             .collect()
     }
 
-    /// Picks the best account to reply from for a grouped row: prefers an account whose
-    /// email directly appears in `To:` (then `delivered_to`), falling back to primary.
-    pub(super) fn preferred_reply_account(
-        &self,
-        mail: &Mail,
-        header: &crate::data::Header,
-    ) -> Option<String> {
-        if mail.duplicates.is_empty() {
-            return mail.account.clone();
+    /// The copy to answer in a combined row. Match all its accounts' addresses in the
+    /// same order as for a single account, keeping the thread id with its account.
+    fn preferred_reply_copy(&self, source: &Source) -> Option<(String, String)> {
+        if source.copies.is_empty() {
+            return None;
         }
-        let account_email = |id: &str| {
-            self.settings
-                .accounts
-                .iter()
-                .find(|a| a.id == id)
-                .map(|a| a.email.to_ascii_lowercase())
-        };
-        let to_addrs: HashSet<String> = header
-            .to
+        let primary = source.account.as_deref().unwrap_or(&self.account_id);
+        let others = source
+            .copies
             .iter()
-            .map(|p| p.address.trim().to_ascii_lowercase())
-            .filter(|a| !a.is_empty())
-            .collect();
-        let delivered_addrs: HashSet<String> = header
-            .delivered_to
-            .iter()
-            .map(|a| a.trim().to_ascii_lowercase())
-            .filter(|a| !a.is_empty())
-            .collect();
-        let copies: Vec<&Mail> = std::iter::once(mail)
-            .chain(mail.duplicates.iter())
-            .collect();
-        for copy in &copies {
-            let id = self.account_of(copy);
-            if account_email(id).is_some_and(|addr| to_addrs.contains(&addr)) {
-                return Some(id.to_string());
-            }
-        }
-        for copy in &copies {
-            let id = self.account_of(copy);
-            if account_email(id).is_some_and(|addr| delivered_addrs.contains(&addr)) {
-                return Some(id.to_string());
-            }
-        }
-        mail.account.clone()
+            .map(|(id, thread)| (id.as_str(), thread.as_str()));
+        let mut accounts = std::iter::once((primary, source.thread.as_deref()?))
+            .chain(others)
+            .filter_map(|(id, thread)| Some((self.account_ref(id)?, thread)));
+        let addresses: Vec<_> = accounts.clone().flat_map(|(a, _)| a.addresses()).collect();
+        let address = nimbra_core::composing::sent_to(&source.header, &addresses)?;
+        let (account, thread) = accounts.find(|(account, _)| account.owns(&address))?;
+        Some((account.id.clone(), thread.to_string()))
     }
 
     /// The other accounts with a copy of `mail`, by address, or `None` when it has none.
@@ -5729,12 +5789,10 @@ impl Nimbra {
             (true, View::Search) if self.smart_shown().is_some() => {
                 !self.done[i] && self.smart_takes(&self.mails[i])
             }
+            (true, View::Search) if self.later_shown() => self.is_later(&self.mails[i]),
             (true, View::Search) => {
                 let asks = crate::notes::Asks::of(demo_query);
-                let found = match asks {
-                    crate::notes::Asks::Only(_) => false,
-                    _ => finder::sample_found(&self.mails[i], demo_query),
-                };
+                let found = !asks.alone() && finder::sample_found(&self.mails[i], demo_query);
                 !self.done[i] && (found || self.note_found(&self.mails[i], &asks))
             }
             (true, View::Drafts) => self.mails[i].is_sample_draft(),
@@ -5745,6 +5803,7 @@ impl Nimbra {
                 // (`unread_held`), and with `keep_read` all those read there (`read_here`).
                 !self.done[i]
                     && self.smart_takes(&self.mails[i])
+                    && self.later_takes(&self.mails[i])
                     && (!self.unread_only
                         || self.mails[i].unread
                         || self.read_here(&self.mails[i])
@@ -6962,6 +7021,9 @@ impl Nimbra {
                     this.refit_zoom(cx);
                 }
                 this.display = display;
+                if this.bottom_notice_clearance > 0. {
+                    this.place_bottom_notices(this.bottom_notice_clearance, cx);
+                }
                 // The desktop picture stays where it is on screen (`wallpaper_windows`).
                 #[cfg(target_os = "windows")]
                 if !crate::display_prefs::opaque_sidebar() {
@@ -6994,6 +7056,7 @@ impl Nimbra {
             self._activation = Some(cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     this.front = None;
+                    this.mail_views.come_back();
                     #[cfg(target_os = "macos")]
                     crate::notify::refresh_settings();
                     this.apple_contacts_activated(cx);
@@ -7064,7 +7127,7 @@ impl Nimbra {
                 } else {
                     snooze_menu::Mode::List
                 };
-                this.open_snooze_in(None, mode, false, window, cx)
+                this.open_snooze_in(None, mode, snooze_menu::Start::default(), window, cx)
             });
         }
         if let Some(date) = self.send_later_on_start.take() {
@@ -7251,7 +7314,8 @@ impl Nimbra {
         let seeking = self.seeking_unread();
         if self.more_to_list()
             && !self.unread_empty()
-            && !self.loading_page()
+            && (self.can_page_search_cache()
+                || !self.loading_page() && (self.open_group.is_some() || self.more().is_some()))
             && (seeking || !(self.in_sections() && self.folded_away(list::Section::Rest)))
             && (seeking || !self.ends_folded())
             && (seeking
@@ -7297,6 +7361,20 @@ impl Nimbra {
         .min();
         crate::ui::redraw_at(at, &mut self.line_timer, cx);
         self.frame = Some(crate::csd::content_bounds(window));
+        if self.bottom_notice_clearance > 0.
+            && (!self.subscriptions.is_open() || self.in_empty_space())
+        {
+            let owner = cx.weak_entity();
+            window.defer(cx, move |_, cx| {
+                owner
+                    .update(cx, |this, cx| {
+                        if !this.subscriptions.is_open() || this.in_empty_space() {
+                            this.place_bottom_notices(0., cx);
+                        }
+                    })
+                    .ok();
+            });
+        }
         // The update's progress stays on screen while Nimbra is the app in use. Asked of the
         // app, not of its key window: opening or clicking the card itself moves the key
         // window for a moment, and the card would close under the pointer, then reopen.
@@ -7438,6 +7516,17 @@ impl Nimbra {
                     cx.stop_propagation();
                 }
             }))
+            // 1 to 9 put a label on. Not bindings: a key set for anything else comes first.
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if !this.palette
+                    && !this.menu_open()
+                    && !this.in_scheduled()
+                    && let Some(number) = labels::number_pressed(event, window, cx)
+                    && this.aim(cx)
+                {
+                    this.number_label(number, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &crate::input::Down, _, cx| {
                 let arrow = gpui::Keystroke::parse("down").unwrap_or_default();
                 let taken = (this.space_menu.is_some() && this.space_menu_key(&arrow, cx))
@@ -7470,7 +7559,9 @@ impl Nimbra {
             // The reading pane is drawn again for its ring (it is a cached view).
             .on_action(
                 cx.listener(|this, _: &reader_keys::IntoReader, window, cx| {
-                    if this.stops_here().enter(true, window, cx) {
+                    if this.step_later_focus(true, window, cx) {
+                        cx.notify();
+                    } else if this.stops_here().enter(true, window, cx) {
                         this.notify_reader(cx);
                     }
                 }),
@@ -7479,20 +7570,36 @@ impl Nimbra {
                 cx.listener(|this, _: &reader_keys::IntoReaderLast, window, cx| {
                     if this.stops_here().enter(false, window, cx) {
                         this.notify_reader(cx);
+                    } else if this.step_later_focus(false, window, cx) {
+                        cx.notify();
                     }
                 }),
             )
             .on_action(cx.listener(|this, _: &reader_keys::StopNext, window, cx| {
-                if !this.stops_here().step(true, window, cx) {
+                if this.later_has_focus(window) {
+                    if !this.step_later_focus(true, window, cx)
+                        && !this.stops_here().enter(true, window, cx)
+                    {
+                        window.focus(&this.focus, cx);
+                    }
+                } else if !this.stops_here().step(true, window, cx) {
                     window.focus(&this.focus, cx);
                 }
                 this.notify_reader(cx);
+                cx.notify();
             }))
             .on_action(cx.listener(|this, _: &reader_keys::StopPrev, window, cx| {
-                if !this.stops_here().step(false, window, cx) {
+                if this.later_has_focus(window) {
+                    if !this.step_later_focus(false, window, cx) {
+                        window.focus(&this.focus, cx);
+                    }
+                } else if !this.stops_here().step(false, window, cx)
+                    && !this.step_later_focus(false, window, cx)
+                {
                     window.focus(&this.focus, cx);
                 }
                 this.notify_reader(cx);
+                cx.notify();
             }))
             .children(crate::ui::title_band())
             .child(crate::ui::clicks_end_keyboard_focus())
@@ -7721,6 +7828,11 @@ impl Nimbra {
                     this.edit_open_note(cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &ReplyLater, _, cx| {
+                if !this.palette && this.aim(cx) {
+                    this.toggle_later(cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &AddLabel, window, cx| {
                 if !this.palette && this.aim(cx) && !this.targets_in_folders() {
                     this.toggle_menu(Menu::Labels, window, cx);
@@ -7851,10 +7963,11 @@ impl Nimbra {
                 } else if this.close_find(cx) {
                     // The find bar over the open conversation, before what is picked in it.
                 } else if this.escape_picked_attachments(cx) {
-                } else if this.stops_here().has_focus(window) {
-                    // On a stop in the open conversation: the keys go back to the list.
+                } else if this.stops_here().has_focus(window) || this.later_has_focus(window) {
+                    // On a stop in the open conversation or the Reply later heading: back to the list.
                     window.focus(&this.focus, cx);
                     this.notify_reader(cx);
+                    cx.notify();
                 } else if this.pane == Pane::Sidebar && !this.palette {
                     this.leave_sidebar(cx);
                 } else if this.escape_subscriptions(cx) {

@@ -153,7 +153,7 @@ impl Nimbra {
         let back: std::collections::HashMap<_, _> = snoozed
             .map(|s| {
                 let whose = super::threads::owner_of(s, shown);
-                ((s.no_reply, whose, s.thread_id.as_str()), s.until_ms)
+                ((s.is_reminder(), whose, s.thread_id.as_str()), s.until_ms)
             })
             .collect();
         let relabel = |view: View, mail: &mut Mail| {
@@ -220,7 +220,7 @@ impl Nimbra {
 
     /// Everything listed was cleared and more is on its way: that is loading, not empty.
     pub(super) fn next_page_coming(&self) -> bool {
-        !self.is_demo() && self.open_group.is_none() && self.all_cleared() && self.more().is_some()
+        !self.is_demo() && self.open_group.is_none() && self.all_cleared() && self.more_to_list()
     }
 
     /// Still loading what was empty when it was last saved.
@@ -559,6 +559,8 @@ impl Nimbra {
                                             "done",
                                             if inbox_like {
                                                 t!("list-mark-done")
+                                            } else if self.mailbox.base() == View::Snoozed {
+                                                t!("actions-menu-unsnooze")
                                             } else {
                                                 t!("list-move-to-inbox")
                                             },
@@ -884,7 +886,7 @@ impl Nimbra {
 
     /// Over the reading pane it does not slide: the emails, which are native views, would
     /// trail behind the pane's edge.
-    fn list_moving(&self) -> bool {
+    pub(super) fn list_moving(&self) -> bool {
         !self.below()
             && self
                 .list_toggled
@@ -1411,6 +1413,7 @@ impl Nimbra {
         // keeps first. Counted at the default size, 7.4pt a character, as the extras are.
         let chip = |label: &SharedString| label.chars().count() + 6;
         let attached = Attached::of(m);
+        let later = self.marks_later(m);
         let clip_w = if attached.any() && (text.one_line || self.list_wide()) {
             pill_chars(attached, text.char_w()) as f32 * text.char_w()
         } else {
@@ -1419,6 +1422,7 @@ impl Nimbra {
         let taken = 13
             + if m.thread.is_some() { 3 } else { 0 }
             + if m.starred { 3 } else { 0 }
+            + if later { 3 } else { 0 }
             + tag.as_ref().map_or(0, |(label, _)| chip(label))
             + place
                 .as_ref()
@@ -1500,6 +1504,7 @@ impl Nimbra {
         // characters of the row's text.
         let extras =
             13 + tag_chars + if m.thread.is_some() { 3 } else { 0 } + if m.starred { 3 } else { 0 };
+        let extras = extras + if later { 3 } else { 0 };
         // On one line it is in the sender's column, whose names give way to it.
         let draft_chars = draft.as_ref().map_or(0, |word| word.chars().count() + 6);
         let extras = extras + if text.one_line { 0 } else { draft_chars };
@@ -1675,6 +1680,7 @@ impl Nimbra {
                 m,
                 RowState {
                     snoozed: snoozed.as_ref().map(|(name, when)| (*name, when.clone())),
+                    kept: self.snooze_of(m).is_some_and(|s| s.keep && !s.no_reply),
                     scheduled_at,
                     saving,
                     draft: draft.is_some(),
@@ -1918,6 +1924,19 @@ impl Nimbra {
                                 let star = icon(crate::flags::icon("star-fill"), 13., t.amber);
                                 let motion = self.icon_moves.on(Act::Star, &self.thread_key(m));
                                 d.child(with_motion(star, motion))
+                            })
+                            // On the Reply later pile.
+                            .when(later, |d| {
+                                d.child(
+                                    div()
+                                        .id(("row-later", i))
+                                        .flex_none()
+                                        .tooltip(tip(t.dark, t!("reply-later-title"), ""))
+                                        .child(with_motion(
+                                            icon("reply", 13., t.text2),
+                                            self.icon_moves.on(Act::Later, &self.thread_key(m)),
+                                        )),
+                                )
                             })
                             // Half a point up: measured, its box and letters sat a third of a
                             // point below the name's middle, and its lowercase looked lower.
@@ -2534,6 +2553,7 @@ impl Nimbra {
             // header's line (`LoadingLine`).
             .child(self.checking_line.view(t, "checking-mail"))
             .children(self.search_heading(t, cx))
+            .children(self.later_heading(t, cx))
             .children(self.manage_subscriptions(t, cx))
             .children(self.open_entry().and_then(|entry| {
                 let count = if self.folded_dates().ages.is_empty() {
@@ -3302,7 +3322,7 @@ impl Nimbra {
     /// A search's own line above its results: what was searched for (the search field in
     /// the sidebar cuts a long one), and how many results there are in all.
     fn search_heading(&self, t: &Theme, cx: &mut Context<Self>) -> Option<Div> {
-        if self.mailbox.base() != View::Search || self.smart_shown().is_some() {
+        if self.mailbox.base() != View::Search || self.named_list() {
             return None;
         }
         // A filter for new mail like what was found (Settings › Filters), in the account
@@ -3435,7 +3455,13 @@ impl Nimbra {
             View::ALL_INBOXES => !self.all_inboxes_whole,
             view => self.next_pages.contains_key(&view),
         };
-        let (tile, title, line) = if search {
+        let (tile, title, line) = if self.later_shown() {
+            (
+                "reply",
+                t!("reply-later-empty-title"),
+                t!("reply-later-empty-line"),
+            )
+        } else if search {
             (
                 "search",
                 t!("list-empty-search-title"),
@@ -5144,6 +5170,8 @@ pub(super) struct RowSpoken {
 struct RowState {
     /// Snoozed: the chip's icon (a bell for a reminder) and when it comes back.
     snoozed: Option<(&'static str, SharedString)>,
+    /// That is a reminder which comes whether or not someone replies.
+    kept: bool,
     /// A draft scheduled to send, when.
     scheduled_at: Option<i64>,
     /// Its draft being saved.
@@ -5214,6 +5242,9 @@ impl Nimbra {
         if m.starred {
             parts.push(t!("list-row-starred-a11y").to_string());
         }
+        if self.marks_later(m) {
+            parts.push(t!("reply-later-title").to_string());
+        }
         if m.urgent {
             parts.push(t!("list-row-urgent-a11y").to_string());
         }
@@ -5241,7 +5272,9 @@ impl Nimbra {
         );
         if let Some((name, when)) = &state.snoozed {
             let when = when.to_string();
-            parts.push(if *name == "bell" {
+            parts.push(if state.kept {
+                t!("list-row-kept-a11y", when = when).to_string()
+            } else if *name == "bell" {
                 t!("list-row-reminder-a11y", when = when).to_string()
             } else {
                 t!("list-row-snoozed-a11y", when = when).to_string()
@@ -5345,9 +5378,8 @@ impl Nimbra {
                         let label = match base {
                             View::Spam => t!("reading-not-spam"),
                             View::Trash => t!("reading-restore"),
-                            View::Done | View::Snoozed | View::Reminders => {
-                                t!("list-move-to-inbox")
-                            }
+                            View::Snoozed => t!("actions-menu-unsnooze"),
+                            View::Done | View::Reminders => t!("list-move-to-inbox"),
                             _ => t!("list-mark-done"),
                         };
                         // As the reading toolbar's Done shows it (`done_instead`).

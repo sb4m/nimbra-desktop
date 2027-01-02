@@ -280,9 +280,9 @@ impl Nimbra {
             message_ids: Vec::new(),
             has_attachments: Some(false),
             has_invite: Some(false),
-            urgent: false,
             people: Vec::new(),
             shapes: Vec::new(),
+            urgent: false,
         };
         // In the lists first, so the notification opens a thread that is there.
         self.mails.push(row);
