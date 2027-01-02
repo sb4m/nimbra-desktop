@@ -44,6 +44,7 @@ compose-back-into-window = 放回窗口
 # Attachments
 compose-attach = 附件
 compose-attach-files = 添加附件
+compose-urgent = 高重要性
 compose-preview-file = 预览
 compose-remove-file = 移除
 compose-files-fold = 显示一行

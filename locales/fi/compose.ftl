@@ -44,6 +44,7 @@ compose-back-into-window = Takaisin ikkunaan
 # Attachments
 compose-attach = Liitä
 compose-attach-files = Liitä tiedostoja
+compose-urgent = Suuri tärkeys
 compose-preview-file = Esikatsele
 compose-remove-file = Poista
 compose-files-fold = Näytä yksi rivi

@@ -139,6 +139,7 @@ reading-unsubscribe-asks = Prosi { $host } o wypisanie cię, bez otwierania stro
 reading-unsubscribed = Wypisano
 reading-unsubscribe-sent = Wysłano do { $host } prośbę o wypisanie cię.
 reading-unsubscribe-refused = { $host } nie przyjmuje tej prośby. Kliknij ponownie Wypisz się, aby otworzyć stronę.
+reading-urgent = Wysoka ważność
 reading-expand-all = Rozwiń wszystko
 reading-collapse-all = Zwiń wszystko
 # The button on a reply's quoted history.

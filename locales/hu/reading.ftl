@@ -137,6 +137,7 @@ reading-unsubscribe-asks = Leiratkozási kérést küld ide, az oldal megnyitás
 reading-unsubscribed = Leiratkozva
 reading-unsubscribe-sent = Leiratkozási kérés elküldve ide: { $host }.
 reading-unsubscribe-refused = { $host } nem fogadta el a kérést. Az oldal megnyitásához kattintson újra a Leiratkozásra.
+reading-urgent = Magas fontosság
 reading-expand-all = Összes kibontása
 reading-collapse-all = Összes összecsukása
 # The button on a reply's quoted history.

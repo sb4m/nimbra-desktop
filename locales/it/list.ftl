@@ -144,6 +144,7 @@ list-filters-a11y = Filtro
 list-row-a11y = { $sender }, { $subject }, { $time }
 list-row-unread-a11y = Da leggere
 list-row-starred-a11y = Speciale
+list-row-urgent-a11y = Alta importanza
 list-row-draft = Bozza
 list-row-more-people-a11y =
     { $n ->

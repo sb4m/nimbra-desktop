@@ -137,6 +137,7 @@ reading-unsubscribe-asks = Beder { $host } om at afmelde dig uden at åbne siden
 reading-unsubscribed = Afmeldt
 reading-unsubscribe-sent = { $host } er blevet bedt om at afmelde dig.
 reading-unsubscribe-refused = { $host } accepterede ikke anmodningen. Klik på Afmeld igen for at åbne siden.
+reading-urgent = Høj vigtighed
 reading-expand-all = Udvid alle
 reading-collapse-all = Skjul alle
 # The button on a reply's quoted history.

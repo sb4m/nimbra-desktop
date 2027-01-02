@@ -44,6 +44,7 @@ compose-back-into-window = Zpět do okna
 # Attachments
 compose-attach = Přiložit
 compose-attach-files = Přiložit soubory
+compose-urgent = Vysoká důležitost
 compose-preview-file = Náhled
 compose-remove-file = Odstranit
 compose-files-fold = Zobrazit jeden řádek

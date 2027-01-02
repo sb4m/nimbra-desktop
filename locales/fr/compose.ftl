@@ -44,6 +44,7 @@ compose-back-into-window = Remettre dans la fenêtre
 # Attachments
 compose-attach = Joindre
 compose-attach-files = Joindre des fichiers
+compose-urgent = Importance haute
 compose-preview-file = Aperçu
 compose-remove-file = Retirer
 compose-files-fold = Afficher une ligne

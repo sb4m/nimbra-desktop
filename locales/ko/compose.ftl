@@ -44,6 +44,7 @@ compose-back-into-window = 윈도우로 되돌리기
 # Attachments
 compose-attach = 첨부
 compose-attach-files = 파일 첨부
+compose-urgent = 중요도 높음
 compose-preview-file = 미리보기
 compose-remove-file = 제거
 compose-files-fold = 한 줄로 보기

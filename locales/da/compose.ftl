@@ -44,6 +44,7 @@ compose-back-into-window = Tilbage i vinduet
 # Attachments
 compose-attach = Vedhæft
 compose-attach-files = Vedhæft filer
+compose-urgent = Høj vigtighed
 compose-preview-file = Eksempel
 compose-remove-file = Fjern
 compose-files-fold = Vis én linje

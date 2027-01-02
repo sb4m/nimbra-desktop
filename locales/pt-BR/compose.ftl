@@ -44,6 +44,7 @@ compose-back-into-window = Voltar para a janela
 # Attachments
 compose-attach = Anexar
 compose-attach-files = Anexar arquivos
+compose-urgent = Alta importância
 compose-preview-file = Visualizar
 compose-remove-file = Remover
 compose-files-fold = Mostrar uma linha

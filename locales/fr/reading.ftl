@@ -137,6 +137,7 @@ reading-unsubscribe-asks = Demande à { $host } de vous désabonner, sans ouvrir
 reading-unsubscribed = Désabonné
 reading-unsubscribe-sent = La demande de désabonnement a été envoyée à { $host }.
 reading-unsubscribe-refused = { $host } n’a pas accepté la demande. Cliquez à nouveau sur Se désabonner pour ouvrir sa page.
+reading-urgent = Importance haute
 reading-expand-all = Tout développer
 reading-collapse-all = Tout réduire
 # The button on a reply's quoted history.

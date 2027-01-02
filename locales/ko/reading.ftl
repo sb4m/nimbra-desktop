@@ -136,6 +136,7 @@ reading-unsubscribe-asks = 페이지를 열지 않고 { $host }에 구독 취소
 reading-unsubscribed = 구독 취소됨
 reading-unsubscribe-sent = { $host }에 구독 취소를 요청했습니다.
 reading-unsubscribe-refused = { $host }에서 요청을 수락하지 않았습니다. 페이지를 열려면 구독 취소를 다시 클릭하십시오.
+reading-urgent = 중요도 높음
 reading-expand-all = 모두 펼치기
 reading-collapse-all = 모두 접기
 # The button on a reply's quoted history.

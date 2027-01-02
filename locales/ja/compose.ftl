@@ -44,6 +44,7 @@ compose-back-into-window = ウインドウに戻す
 # Attachments
 compose-attach = 添付
 compose-attach-files = ファイルを添付
+compose-urgent = 重要度：高
 compose-preview-file = プレビュー
 compose-remove-file = 削除
 compose-files-fold = 1行で表示

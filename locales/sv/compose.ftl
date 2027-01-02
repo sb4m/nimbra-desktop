@@ -44,6 +44,7 @@ compose-back-into-window = Tillbaka in i fönstret
 # Attachments
 compose-attach = Bifoga
 compose-attach-files = Bifoga filer
+compose-urgent = Hög viktighet
 compose-preview-file = Förhandsvisa
 compose-remove-file = Ta bort
 compose-files-fold = Visa en rad

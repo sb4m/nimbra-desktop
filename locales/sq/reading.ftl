@@ -140,6 +140,7 @@ reading-unsubscribe-asks = I kërkon { $host } t’ju çabonojë, pa hapur faqen
 reading-unsubscribed = U çabonuat
 reading-unsubscribe-sent = Iu kërkua { $host } t’ju çabonojë.
 reading-unsubscribe-refused = { $host } nuk e pranoi kërkesën. Klikoni sërish Çabonohu për të hapur faqen e tij.
+reading-urgent = Rëndësi e lartë
 reading-expand-all = Zgjeroji të gjitha
 reading-collapse-all = Palosi të gjitha
 # The button on a reply's quoted history.

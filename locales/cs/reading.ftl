@@ -144,6 +144,7 @@ reading-unsubscribe-asks = Požádá { $host } o odhlášení odběru bez otevř
 reading-unsubscribed = Odběr odhlášen
 reading-unsubscribe-sent = Žádost o odhlášení odběru byla odeslána na { $host }.
 reading-unsubscribe-refused = { $host } žádost nepřijal. Dalším kliknutím na Odhlásit odběr otevřeš jeho stránku.
+reading-urgent = Vysoká důležitost
 reading-expand-all = Rozbalit vše
 reading-collapse-all = Sbalit vše
 # The button on a reply's quoted history.

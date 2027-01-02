@@ -137,6 +137,7 @@ reading-unsubscribe-asks = Chiede a { $host } di annullare l’iscrizione, senza
 reading-unsubscribed = Iscrizione annullata
 reading-unsubscribe-sent = È stato chiesto a { $host } di annullare la tua iscrizione.
 reading-unsubscribe-refused = { $host } non ha accettato la richiesta. Fai di nuovo clic su Annulla iscrizione per aprire la sua pagina.
+reading-urgent = Alta importanza
 reading-expand-all = Espandi tutto
 reading-collapse-all = Comprimi tutto
 # The button on a reply's quoted history.

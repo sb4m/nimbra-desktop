@@ -139,6 +139,7 @@ reading-unsubscribe-asks = Просит { $host } отписать вас, не 
 reading-unsubscribed = Вы отписаны
 reading-unsubscribe-sent = Запрос на отписку отправлен на { $host }.
 reading-unsubscribe-refused = { $host } не принимает запрос. Снова нажмите «Отписаться», чтобы открыть страницу.
+reading-urgent = Высокая важность
 reading-expand-all = Развернуть все
 reading-collapse-all = Свернуть все
 # The button on a reply's quoted history.

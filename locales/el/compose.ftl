@@ -44,6 +44,7 @@ compose-back-into-window = Πίσω στο παράθυρο
 # Attachments
 compose-attach = Επισύναψη
 compose-attach-files = Επισύναψη αρχείων
+compose-urgent = Υψηλή σπουδαιότητα
 compose-preview-file = Προεπισκόπηση
 compose-remove-file = Αφαίρεση
 compose-files-fold = Εμφάνιση μίας γραμμής

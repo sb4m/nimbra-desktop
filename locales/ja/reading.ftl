@@ -136,6 +136,7 @@ reading-unsubscribe-asks = ページを開かずに{ $host }へ登録解除を�
 reading-unsubscribed = 登録解除済み
 reading-unsubscribe-sent = { $host }に登録解除を依頼しました。
 reading-unsubscribe-refused = { $host }はリクエストを受け付けませんでした。もう一度「登録解除」をクリックするとページが開きます。
+reading-urgent = 重要度：高
 reading-expand-all = すべて展開
 reading-collapse-all = すべて折りたたむ
 # The button on a reply's quoted history.

@@ -137,6 +137,7 @@ reading-unsubscribe-asks = Vraagt { $host } om je af te melden, zonder de pagina
 reading-unsubscribed = Afgemeld
 reading-unsubscribe-sent = { $host } is gevraagd je af te melden.
 reading-unsubscribe-refused = { $host } heeft het verzoek niet geaccepteerd. Klik opnieuw op Meld af om de pagina te openen.
+reading-urgent = Hoge urgentie
 reading-expand-all = Vouw alles uit
 reading-collapse-all = Vouw alles in
 # The button on a reply's quoted history.

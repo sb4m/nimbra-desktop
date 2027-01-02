@@ -44,6 +44,7 @@ compose-back-into-window = Z powrotem do okna
 # Attachments
 compose-attach = Załącz
 compose-attach-files = Załącz pliki
+compose-urgent = Wysoka ważność
 compose-preview-file = Podgląd
 compose-remove-file = Usuń
 compose-files-fold = Pokaż jeden wiersz

@@ -44,6 +44,7 @@ compose-back-into-window = Kthe në dritare
 # Attachments
 compose-attach = Bashkëngjit
 compose-attach-files = Bashkëngjit skedarë
+compose-urgent = Rëndësi e lartë
 compose-preview-file = Parapamje
 compose-remove-file = Hiq
 compose-files-fold = Shfaq një rresht

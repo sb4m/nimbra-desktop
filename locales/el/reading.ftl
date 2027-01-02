@@ -137,6 +137,7 @@ reading-unsubscribe-asks = Ζητά από το { $host } να καταργήσ�
 reading-unsubscribed = Η εγγραφή καταργήθηκε
 reading-unsubscribe-sent = Ζητήθηκε από το { $host } να καταργήσει την εγγραφή σας.
 reading-unsubscribe-refused = Το { $host } δεν δέχτηκε το αίτημα. Κάντε ξανά κλικ στην «Κατάργηση εγγραφής» για να ανοίξει η σελίδα του.
+reading-urgent = Υψηλή σπουδαιότητα
 reading-expand-all = Ανάπτυξη όλων
 reading-collapse-all = Σύμπτυξη όλων
 # The button on a reply's quoted history.

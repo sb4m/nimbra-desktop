@@ -137,6 +137,7 @@ reading-unsubscribe-asks = Sayfasını açmadan { $host } adresinden aboneliğin
 reading-unsubscribed = Abonelikten çıkıldı
 reading-unsubscribe-sent = Abonelikten çıkma isteğiniz { $host } adresine gönderildi.
 reading-unsubscribe-refused = { $host } isteği kabul etmedi. Sayfasını açmak için Abonelikten çık’a yeniden tıklayın.
+reading-urgent = Yüksek önem
 reading-expand-all = Tümünü genişlet
 reading-collapse-all = Tümünü daralt
 # The button on a reply's quoted history.

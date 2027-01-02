@@ -138,6 +138,7 @@ reading-unsubscribe-asks = Cere către { $host } să vă dezaboneze, fără a de
 reading-unsubscribed = Dezabonat
 reading-unsubscribe-sent = Cererea de dezabonare a fost trimisă către { $host }.
 reading-unsubscribe-refused = { $host } nu a acceptat cererea. Faceți din nou clic pe Dezabonare pentru a deschide pagina.
+reading-urgent = Importanță ridicată
 reading-expand-all = Extinde tot
 reading-collapse-all = Restrânge tot
 # The button on a reply's quoted history.

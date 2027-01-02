@@ -139,6 +139,7 @@ list-filters-a11y = 筛选
 list-row-a11y = { $sender }，{ $subject }，{ $time }
 list-row-unread-a11y = 未读
 list-row-starred-a11y = 已加星标
+list-row-urgent-a11y = 高重要性
 list-row-draft = 草稿
 list-row-more-people-a11y =
     { $n ->

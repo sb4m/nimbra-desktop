@@ -44,6 +44,7 @@ compose-back-into-window = Vissza az ablakba
 # Attachments
 compose-attach = Csatolás
 compose-attach-files = Fájlok csatolása
+compose-urgent = Magas fontosság
 compose-preview-file = Előnézet
 compose-remove-file = Eltávolítás
 compose-files-fold = Egy sor mutatása

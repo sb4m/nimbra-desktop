@@ -44,6 +44,7 @@ compose-back-into-window = Pencereye geri al
 # Attachments
 compose-attach = Ekle
 compose-attach-files = Dosya ekle
+compose-urgent = Yüksek önem
 compose-preview-file = Önizle
 compose-remove-file = Kaldır
 compose-files-fold = Tek satır göster

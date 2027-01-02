@@ -44,6 +44,7 @@ compose-back-into-window = Terug in het venster
 # Attachments
 compose-attach = Voeg toe
 compose-attach-files = Voeg bestanden toe
+compose-urgent = Hoge urgentie
 compose-preview-file = Voorvertoning
 compose-remove-file = Verwijder
 compose-files-fold = Toon één regel

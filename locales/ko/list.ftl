@@ -139,6 +139,7 @@ list-filters-a11y = 필터
 list-row-a11y = { $sender }, { $subject }, { $time }
 list-row-unread-a11y = 읽지 않음
 list-row-starred-a11y = 별표 표시됨
+list-row-urgent-a11y = 중요도 높음
 list-row-draft = 임시 저장
 list-row-more-people-a11y =
     { $n ->

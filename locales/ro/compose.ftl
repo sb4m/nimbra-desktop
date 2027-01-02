@@ -44,6 +44,7 @@ compose-back-into-window = Înapoi în fereastră
 # Attachments
 compose-attach = Atașează
 compose-attach-files = Atașează fișiere
+compose-urgent = Importanță ridicată
 compose-preview-file = Previzualizează
 compose-remove-file = Elimină
 compose-files-fold = Afișează un singur rând

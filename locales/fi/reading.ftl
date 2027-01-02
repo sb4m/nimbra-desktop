@@ -137,6 +137,7 @@ reading-unsubscribe-asks = Pyytää sivustoa { $host } perumaan tilauksesi avaam
 reading-unsubscribed = Tilaus peruttu
 reading-unsubscribe-sent = Sivustoa { $host } pyydettiin perumaan tilauksesi.
 reading-unsubscribe-refused = { $host } ei hyväksynyt pyyntöä. Avaa sivu valitsemalla Peru tilaus uudelleen.
+reading-urgent = Suuri tärkeys
 reading-expand-all = Laajenna kaikki
 reading-collapse-all = Tiivistä kaikki
 # The button on a reply's quoted history.

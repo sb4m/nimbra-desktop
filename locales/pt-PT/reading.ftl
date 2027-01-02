@@ -137,6 +137,7 @@ reading-unsubscribe-asks = Pede a { $host } que cancele a sua subscrição, sem 
 reading-unsubscribed = Subscrição cancelada
 reading-unsubscribe-sent = O cancelamento da subscrição foi pedido a { $host }.
 reading-unsubscribe-refused = { $host } não aceitou o pedido. Clique novamente em Cancelar subscrição para abrir a página.
+reading-urgent = Importância alta
 reading-expand-all = Expandir tudo
 reading-collapse-all = Recolher tudo
 # The button on a reply's quoted history.

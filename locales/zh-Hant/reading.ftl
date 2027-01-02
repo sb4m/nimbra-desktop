@@ -136,6 +136,7 @@ reading-unsubscribe-asks = 請求 { $host } 為你取消訂閱，無需打開其
 reading-unsubscribed = 已取消訂閱
 reading-unsubscribe-sent = 已請求 { $host } 為你取消訂閱。
 reading-unsubscribe-refused = { $host } 未接受請求。再按一次「取消訂閱」即可打開其頁面。
+reading-urgent = 高重要性
 reading-expand-all = 全部展開
 reading-collapse-all = 全部收合
 # The button on a reply's quoted history.

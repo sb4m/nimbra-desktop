@@ -154,6 +154,7 @@ list-filters-a11y = Filtr
 list-row-a11y = { $sender }, { $subject }, { $time }
 list-row-unread-a11y = Nepřečtené
 list-row-starred-a11y = S hvězdičkou
+list-row-urgent-a11y = Vysoká důležitost
 list-row-draft = Koncept
 list-row-more-people-a11y =
     { $n ->

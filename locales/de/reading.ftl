@@ -137,6 +137,7 @@ reading-unsubscribe-asks = Bittet { $host }, dich abzumelden, ohne die Seite zu 
 reading-unsubscribed = Abbestellt
 reading-unsubscribe-sent = { $host } wurde gebeten, dich abzumelden.
 reading-unsubscribe-refused = { $host } hat die Anfrage nicht angenommen. Klicke erneut auf „Abbestellen“, um die Seite zu öffnen.
+reading-urgent = Hohe Wichtigkeit
 reading-expand-all = Alle aufklappen
 reading-collapse-all = Alle zuklappen
 # The button on a reply's quoted history.

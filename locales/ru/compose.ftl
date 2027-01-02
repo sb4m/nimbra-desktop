@@ -44,6 +44,7 @@ compose-back-into-window = Вернуть в окно
 # Attachments
 compose-attach = Вложить
 compose-attach-files = Вложить файлы
+compose-urgent = Высокая важность
 compose-preview-file = Просмотр
 compose-remove-file = Удалить
 compose-files-fold = Показать одну строку

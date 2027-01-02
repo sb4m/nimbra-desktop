@@ -137,6 +137,7 @@ reading-unsubscribe-asks = Ber { $host } om å avslutte abonnementet ditt, uten 
 reading-unsubscribed = Abonnement avsluttet
 reading-unsubscribe-sent = { $host } er bedt om å avslutte abonnementet ditt.
 reading-unsubscribe-refused = { $host } godtok ikke forespørselen. Klikk på Avslutt abonnement igjen for å åpne siden.
+reading-urgent = Høy viktighet
 reading-expand-all = Utvid alle
 reading-collapse-all = Skjul alle
 # The button on a reply's quoted history.

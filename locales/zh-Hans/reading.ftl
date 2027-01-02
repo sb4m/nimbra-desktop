@@ -136,6 +136,7 @@ reading-unsubscribe-asks = 请求 { $host } 为你退订，无需打开其页面
 reading-unsubscribed = 已退订
 reading-unsubscribe-sent = 已请求 { $host } 为你退订。
 reading-unsubscribe-refused = { $host } 未接受请求。再次点按“退订”可打开其页面。
+reading-urgent = 高重要性
 reading-expand-all = 全部展开
 reading-collapse-all = 全部折叠
 # The button on a reply's quoted history.
