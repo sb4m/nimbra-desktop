@@ -1979,12 +1979,16 @@ impl Nimbra {
                     .as_ref()
                     .is_some_and(|now| Arc::ptr_eq(now, &store));
                 if this.account_gen == generation && same {
+                    // Read again with every check of the mail: the same list draws nothing.
+                    let changed = this.scheduled != list;
                     this.scheduled = list;
                     if watch {
                         this.watch_schedule(cx);
                     }
                     this.scheduled_changed(cx);
-                    cx.notify();
+                    if changed {
+                        cx.notify();
+                    }
                 }
             })
             .ok();
@@ -3041,6 +3045,7 @@ fn copy_of(d: &mail::Draft) -> mail::Draft {
         html: d.html.clone(),
         reply: d.reply.clone(),
         protection: d.protection,
+        urgent: d.urgent,
     }
 }
 
@@ -4098,6 +4103,7 @@ mod tests {
             html: None,
             reply: None,
             protection: Default::default(),
+            urgent: false,
         }
     }
 

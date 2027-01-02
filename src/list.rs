@@ -153,7 +153,7 @@ impl Nimbra {
         let back: std::collections::HashMap<_, _> = snoozed
             .map(|s| {
                 let whose = super::threads::owner_of(s, shown);
-                ((s.no_reply, whose, s.thread_id.as_str()), s.until_ms)
+                ((s.is_reminder(), whose, s.thread_id.as_str()), s.until_ms)
             })
             .collect();
         let relabel = |view: View, mail: &mut Mail| {
@@ -220,7 +220,7 @@ impl Nimbra {
 
     /// Everything listed was cleared and more is on its way: that is loading, not empty.
     pub(super) fn next_page_coming(&self) -> bool {
-        !self.is_demo() && self.open_group.is_none() && self.all_cleared() && self.more().is_some()
+        !self.is_demo() && self.open_group.is_none() && self.all_cleared() && self.more_to_list()
     }
 
     /// Still loading what was empty when it was last saved.
@@ -252,7 +252,7 @@ impl Nimbra {
     fn bulk_bar(&self, t: &Theme, width: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let targets = self.targets();
         let all = targets.len() >= self.own_rows().len();
-        let starred = targets.iter().all(|i| self.mails[*i].starred);
+        let star = self.star_of(&targets);
         let count = if all {
             t!("list-all-selected", n = targets.len())
         } else {
@@ -316,7 +316,7 @@ impl Nimbra {
                 )
             })
             .child(div().flex_1())
-            .map(|d| self.last_actions(d, t, starred, worded, cx))
+            .map(|d| self.last_actions(d, t, star, worded, cx))
             // The picked conversations' toolbar, for a screen reader, named by how many.
             .id("list-bulk-bar")
             .role(gpui::Role::Toolbar)
@@ -559,6 +559,8 @@ impl Nimbra {
                                             "done",
                                             if inbox_like {
                                                 t!("list-mark-done")
+                                            } else if self.mailbox.base() == View::Snoozed {
+                                                t!("actions-menu-unsnooze")
                                             } else {
                                                 t!("list-move-to-inbox")
                                             },
@@ -580,13 +582,16 @@ impl Nimbra {
                                 )
                             })
                             .child(
-                                action(
-                                    "bulk-star",
-                                    crate::flags::icon("star"),
-                                    t!("list-star"),
-                                    "toggle-star",
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| this.toggle_star(cx))),
+                                self.with_star_menu(
+                                    action(
+                                        "bulk-star",
+                                        crate::flags::icon("star"),
+                                        t!("list-star"),
+                                        "toggle-star",
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| this.toggle_star(cx))),
+                                    cx,
+                                ),
                             ),
                     )
                     .child(
@@ -1628,8 +1633,8 @@ impl Nimbra {
             .child(lit(t, snippet, found));
         // On one line, between the sender's column and the time; else the lines under it.
         let line_of = |height: f32| div().flex().items_center().h(dp(height)).gap(dp(6.));
-        let star = m.starred.then(|| {
-            let star = icon(crate::flags::icon("star-fill"), 13., t.amber);
+        let star = self.star_kind(m).map(|kind| {
+            let star = icon(kind.icon(), 13., self.star_color(kind, t));
             with_motion(star, self.icon_moves.on(Act::Star, &self.thread_key(m)))
         });
         let (row_star, sender_star) = if columns.table {
@@ -1697,6 +1702,7 @@ impl Nimbra {
                 m,
                 RowState {
                     snoozed: snoozed.as_ref().map(|(name, when)| (*name, when.clone())),
+                    kept: self.snooze_of(m).is_some_and(|s| s.keep && !s.no_reply),
                     scheduled_at,
                     saving,
                     draft: draft.is_some(),
@@ -1985,7 +1991,10 @@ impl Nimbra {
                                         .id(("row-later", i))
                                         .flex_none()
                                         .tooltip(tip(t.dark, t!("reply-later-title"), ""))
-                                        .child(icon("reply", 13., t.text2)),
+                                        .child(with_motion(
+                                            icon("reply", 13., t.text2),
+                                            self.icon_moves.on(Act::Later, &self.thread_key(m)),
+                                        )),
                                 )
                             })
                             // Half a point up: measured, its box and letters sat a third of a
@@ -2101,30 +2110,32 @@ impl Nimbra {
                             // remind me. (The keyboard has E and H.) None on a scheduled
                             // message: its actions are in the reading pane.
                             .when(quick, |d| {
-                                let quick = |id: &'static str, name: &'static str| {
-                                    let (hover, bright) = (t.hover, t.text);
-                                    div()
-                                        .id((id, i))
-                                        .group("quick")
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .size(dp(24.))
-                                        .rounded(dp(6.))
-                                        .cursor_pointer()
-                                        .hover(move |s| s.bg(hover))
-                                        .press(t)
-                                        // Kept from the row, which would stay lit as held.
-                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                            cx.stop_propagation()
-                                        })
-                                        .child(
-                                            icon(name, 15., t.text2)
-                                                .group_hover("quick", move |s| {
-                                                    s.text_color(bright)
-                                                }),
-                                        )
-                                };
+                                let quick =
+                                    |id: &'static str, name: &'static str, color: Option<Hsla>| {
+                                        let (hover, bright) = (t.hover, t.text);
+                                        div()
+                                            .id((id, i))
+                                            .group("quick")
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .size(dp(24.))
+                                            .rounded(dp(6.))
+                                            .cursor_pointer()
+                                            .hover(move |s| s.bg(hover))
+                                            .press(t)
+                                            // Kept from the row, which would stay lit as held.
+                                            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                cx.stop_propagation()
+                                            })
+                                            .child(match color {
+                                                Some(color) => icon(name, 15., color),
+                                                None => icon(name, 15., t.text2)
+                                                    .group_hover("quick", move |s| {
+                                                        s.text_color(bright)
+                                                    }),
+                                            })
+                                    };
                                 let buttons = self.row_buttons(i, m);
                                 let this = cx.entity().downgrade();
                                 // On the row's own colour as it is under the pointer, fading
@@ -2172,7 +2183,12 @@ impl Nimbra {
                                                 .children(buttons.into_iter().map(
                                                     |(button, name, label, key)| {
                                                         let this = this.clone();
-                                                        quick(row_button_id(button), name)
+                                                        let color = (button == RowButton::Star
+                                                            && self.look.stars.several())
+                                                        .then(|| self.star_kind(m))
+                                                        .flatten()
+                                                        .map(|kind| kind.color(t));
+                                                        quick(row_button_id(button), name, color)
                                                     // Shown only under the pointer: a screen
                                                     // reader presses it without one, on the
                                                     // row it belongs to.
@@ -2602,6 +2618,7 @@ impl Nimbra {
             .children(self.search_heading(t, cx))
             .children(self.later_heading(t, cx))
             .children(self.manage_subscriptions(t, cx))
+            .children(self.star_chips(t, cx))
             .children(self.open_entry().and_then(|entry| {
                 let count = if self.folded_dates().ages.is_empty() {
                     shown.len()
@@ -5180,6 +5197,8 @@ pub(super) struct RowSpoken {
 struct RowState {
     /// Snoozed: the chip's icon (a bell for a reminder) and when it comes back.
     snoozed: Option<(&'static str, SharedString)>,
+    /// That is a reminder which comes whether or not someone replies.
+    kept: bool,
     /// A draft scheduled to send, when.
     scheduled_at: Option<i64>,
     /// Its draft being saved.
@@ -5247,9 +5266,7 @@ impl Nimbra {
         if m.unread {
             parts.push(t!("list-row-unread-a11y").to_string());
         }
-        if m.starred {
-            parts.push(t!("list-row-starred-a11y").to_string());
-        }
+        parts.extend(self.star_said(m).iter().map(ToString::to_string));
         if self.marks_later(m) {
             parts.push(t!("reply-later-title").to_string());
         }
@@ -5277,7 +5294,9 @@ impl Nimbra {
         );
         if let Some((name, when)) = &state.snoozed {
             let when = when.to_string();
-            parts.push(if *name == "bell" {
+            parts.push(if state.kept {
+                t!("list-row-kept-a11y", when = when).to_string()
+            } else if *name == "bell" {
                 t!("list-row-reminder-a11y", when = when).to_string()
             } else {
                 t!("list-row-snoozed-a11y", when = when).to_string()
@@ -5381,9 +5400,8 @@ impl Nimbra {
                         let label = match base {
                             View::Spam => t!("reading-not-spam"),
                             View::Trash => t!("reading-restore"),
-                            View::Done | View::Snoozed | View::Reminders => {
-                                t!("list-move-to-inbox")
-                            }
+                            View::Snoozed => t!("actions-menu-unsnooze"),
+                            View::Done | View::Reminders => t!("list-move-to-inbox"),
                             _ => t!("list-mark-done"),
                         };
                         // As the reading toolbar's Done shows it (`done_instead`).
@@ -5406,16 +5424,21 @@ impl Nimbra {
                         t!("actions-menu-mark-unread"),
                         key("mark-unread"),
                     ),
-                    RowButton::Star if mail.starred => (
-                        crate::flags::icon("star-minus"),
-                        t!("actions-menu-unstar"),
-                        key("toggle-star"),
-                    ),
-                    RowButton::Star => (
-                        crate::flags::icon("star"),
-                        t!("actions-menu-star"),
-                        key("toggle-star"),
-                    ),
+                    RowButton::Star => match self.star_kind(mail) {
+                        Some(kind) if self.look.stars.several() => {
+                            (kind.icon(), kind.name(), key("toggle-star"))
+                        }
+                        Some(_) => (
+                            crate::flags::icon("star-minus"),
+                            t!("actions-menu-unstar"),
+                            key("toggle-star"),
+                        ),
+                        None => (
+                            crate::flags::icon("star"),
+                            t!("actions-menu-star"),
+                            key("toggle-star"),
+                        ),
+                    },
                     RowButton::Trash if base == View::Trash => {
                         ("trash", t!("actions-menu-delete-forever"), key("trash"))
                     }
@@ -5452,13 +5475,12 @@ impl Nimbra {
         let Some(mail) = self.mails.get(i) else {
             return;
         };
-        let (unread, starred) = (mail.unread, mail.starred);
+        let unread = mail.unread;
         let action = match button {
             RowButton::Done => RowAction::Done,
             RowButton::Read if unread => RowAction::MarkRead,
             RowButton::Read => RowAction::MarkUnread,
-            RowButton::Star if starred => RowAction::Unstar,
-            RowButton::Star => RowAction::Star,
+            RowButton::Star => return self.click_star(&[i], cx),
             RowButton::Trash if self.mailbox.base() == View::Trash => RowAction::DeleteForever,
             RowButton::Trash if self.mailbox.base() == View::Drafts => RowAction::DiscardDraft,
             RowButton::Trash => RowAction::Trash,

@@ -453,6 +453,11 @@ settings-landing-detail = When ↓ or J goes to one that is not fully in view.
 settings-landing-top = Top
 settings-landing-middle = Middle
 settings-landing-bottom = Bottom
+# The kinds of star a conversation can be given.
+settings-stars = Stars
+settings-stars-detail = Click a star to use or not use it. Drag stars to change their order.
+settings-stars-used = In use
+settings-stars-rest = Not in use
 settings-attachments = Show attachments
 settings-attachments-below = Below message
 settings-attachments-above = Above message
@@ -880,6 +885,8 @@ settings-mailbox-all-mail = All Mail
 settings-mailbox-gmail-detail = Archiving can also add a label. Gmail keeps its own Trash, Spam, Sent and Drafts.
 settings-mailbox-missing = The folder picked is gone from the server, so its default is used.
 settings-mailbox-emptied = Emptying it deletes everything in this folder for good.
+settings-mailbox-trash-emptied = Nothing is deleted now. Emptying Trash later deletes everything in this folder for good.
+settings-mailbox-spam-emptied = Nothing is deleted now. Emptying Spam later deletes everything in this folder for good.
 # Asked before a folder picked on an account's page becomes Trash or Spam.
 settings-mailbox-trash-title = Use “{ $folder }” as Trash?
 settings-mailbox-spam-title = Use “{ $folder }” as Spam?

@@ -113,7 +113,7 @@ What an assistant can read there and ask to change:
   the text size, scrollbars, the language, and on a Mac the app icon.
 - The list: density, separation, reading pane, starred first, account colors, unread mail standing
   out, two-line preview, the table and its columns, checkboxes, words on the toolbar, mailbox
-  names, star or flag, notes under rows and their color, conversations or single emails, the same email shown
+  names, star or flag, the kinds of star in use, notes under rows and their color, conversations or single emails, the same email shown
   once, grouping by sender, and Inbox Zero.
 - The layout presets (Nimbra, Gmail, Apple Mail and Outlook), each with all it sets: "lay Nimbra
   out like Outlook" is one question, with every change in it.
@@ -162,7 +162,7 @@ Accounts are named by their email address.
 | `set_note`         | Triage | Writes your private note on a conversation, or removes it.      |
 | `create_filter`    | Triage | Makes a filter for new mail from now on: archive, mark read, star, add a label, move to a folder, or trash. Asks you first. |
 | `delete_filter`    | Triage | Deletes one of the account's filters. Asks you first.           |
-| `list_smart_mailboxes` | Read | Your smart mailboxes and their conditions.                     |
+| `list_smart_mailboxes` | Read | Your smart mailboxes and their conditions, groups of them too. |
 | `create_smart_mailbox`, `update_smart_mailbox`, `delete_smart_mailbox` | Triage | Makes, changes or deletes a smart mailbox. Asks you first. |
 | `list_settings`    | Read   | The settings `change_setting` can change, and their values ([Setting Nimbra up](#setting-nimbra-up)). |
 | `change_setting`   | Triage | Changes one of them. Asks you first.                            |

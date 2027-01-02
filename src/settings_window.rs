@@ -15,6 +15,7 @@ use crate::settings::{
     BadgeCount, CategoryStyle, MarkRead, NotificationAction, NotifyAbout, TextSize, ThemeChoice,
 };
 use crate::shortcuts::Preset;
+use crate::star_kinds::StarKind;
 use crate::theme::Colors;
 use gpui::Role;
 use settings_metadata::{SettingMeta, setting};
@@ -369,6 +370,8 @@ pub(super) struct SettingsWindow {
     /// An account dragged over a Space's card in Settings › Spaces: that Space's id and the
     /// account's, where a slot opens for it (`settings_spaces.rs`).
     space_drop: Option<(String, String)>,
+    /// Where the trays of stars not in use, and in use, are drawn (`stars_row`).
+    star_trays: [std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>; 2],
     /// Appearance › Color rules: the open menu, the rule asking to be deleted and so on.
     color_rules: settings_color_rules::Pane,
     /// The chips for the next list opened (`open_list`): the account page's Spaces.
@@ -545,6 +548,8 @@ pub(super) struct SettingsWindow {
     /// as last left while the app runs (`settings_diagnostics::kept_look`).
     diagnostics_log: bool,
     diagnostics_accounts: bool,
+    /// Account pages whose folders fold (to hide or show each in the sidebar) is open.
+    sidebar_labels_open: std::collections::HashSet<String>,
     /// Diagnostics shows the sample's report (the screenshot states).
     diagnostics_sample: bool,
     /// Diagnostics › Clear log asks first, in a dialog.
@@ -975,6 +980,7 @@ impl SettingsWindow {
             editing_account,
             confirm_space_delete: None,
             space_drop: None,
+            star_trays: Default::default(),
             color_rules: Default::default(),
             list_chips: Vec::new(),
             list_tree: None,
@@ -1113,6 +1119,7 @@ impl SettingsWindow {
             // NIMBRA_SCREEN=settings-diagnostics-accounts opens it with the accounts shown.
             diagnostics_accounts: settings_diagnostics::kept_look().2
                 || screen == "settings-diagnostics-accounts",
+            sidebar_labels_open: Default::default(),
             diagnostics_sample: screen.starts_with("settings-diagnostics"),
             confirm_clear_log: false,
             diagnostics_wrap: settings_diagnostics::kept_look().0,
@@ -6943,11 +6950,226 @@ impl SettingsWindow {
             self.look_toggle(t, file_pictures_setting(), file_pictures, cx, |look| {
                 look.no_file_pictures = !look.no_file_pictures
             }),
+            self.stars_row(t, cx),
         ];
         rows.extend(duplicates_row);
         let mut out = vec![group(t, None, rows)];
         out.extend(self.images_from(t, cx));
         out
+    }
+
+    /// Reading › Stars: those in use, in the order clicks go through them, and the others.
+    /// A click moves one to the other tray, and dragging puts one in its place.
+    fn stars_row(&self, t: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let in_use = self.owner.read(cx).look.stars;
+        let stars = setting!(
+            Reading,
+            "stars",
+            "settings-stars",
+            "settings-stars-detail",
+            keywords = ["flags", "colors", "important", "marks", "favorites"],
+            target_id = |n| ("star-kind", n.look.stars.first() as usize).into()
+        );
+        let over = t.selected;
+        let dragging = cx.has_active_drag();
+        let tray = |label: SharedString,
+                    used: bool,
+                    kinds: Vec<AnyElement>,
+                    cx: &mut Context<Self>| {
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .gap(dp(4.))
+                .child(meta(label.to_string(), t.text3))
+                .child(
+                    div()
+                        .id(("star-tray", usize::from(used)))
+                        .role(Role::Group)
+                        .aria_label(label)
+                        .flex()
+                        .flex_wrap()
+                        .w_full()
+                        .min_h(dp(STAR_SIDE + 8.))
+                        .p(dp(4.))
+                        .rounded(dp(10.))
+                        .bg(t.hover)
+                        .relative()
+                        .child({
+                            let bounds = self.star_trays[usize::from(used)].clone();
+                            gpui::canvas(move |at, _, _| bounds.set(at), |_, _, _, _| {})
+                                .absolute()
+                                .inset_0()
+                        })
+                        .children(kinds)
+                        .drag_over::<DraggedStar>(move |s, _, _, _| s.bg(over))
+                        .on_drop(cx.listener(move |this, dragged: &DraggedStar, window, cx| {
+                            this.drop_star(dragged.kind, used.then_some(usize::MAX), window, cx)
+                        })),
+                )
+        };
+        let star = |kind: StarKind, at: Option<usize>, cx: &mut Context<Self>| {
+            let key = crate::glide::key_of(&kind.name());
+            let list = if at.is_some() { STARS_USED } else { STARS_REST };
+            let id = ("star-kind", kind as usize);
+            let only = at.is_some() && !in_use.several();
+            let past = |to: Option<usize>| to.map(|to| in_use.moved(kind, to));
+            let (earlier, later) = match at {
+                Some(at) => (
+                    past(at.checked_sub(1)),
+                    past(Some(at + 1).filter(|to| *to < in_use.list().len())),
+                ),
+                None => (None, None),
+            };
+            let button = div()
+                .id(id)
+                .debug_selector(move || format!("star-kind-{kind:?}"))
+                .role(Role::CheckBox)
+                .aria_toggled(if at.is_some() {
+                    gpui::Toggled::True
+                } else {
+                    gpui::Toggled::False
+                })
+                .stop(self.stops.get(id, cx).round(8.), t)
+                .key_context("SettingsGrip")
+                .on_action(cx.listener(move |this, _: &MoveUp, _, cx| {
+                    if let Some(stars) = earlier {
+                        this.set_stars(stars, cx);
+                    }
+                }))
+                .on_action(cx.listener(move |this, _: &MoveDown, _, cx| {
+                    if let Some(stars) = later {
+                        this.set_stars(stars, cx);
+                    }
+                }))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(dp(STAR_SIDE))
+                .rounded(dp(8.))
+                .aria_label(kind.name())
+                // Not over what is being dragged.
+                .when(!dragging, |d| d.tooltip(tip(t.dark, kind.name(), "")))
+                .child(icon(kind.icon(), 17., kind.color(t)))
+                // What a click does, in its corner while it is pointed at.
+                .when(!only, |d| {
+                    let sign = if at.is_some() { "minus" } else { "plus" };
+                    d.cursor_pointer()
+                        .hover(|s| s.bg(t.selected))
+                        .group("star-kind")
+                        .relative()
+                        .child(
+                            div()
+                                .absolute()
+                                .top(dp(-1.))
+                                .right(dp(-1.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size(dp(14.))
+                                .rounded_full()
+                                .bg(t.text)
+                                .invisible()
+                                .group_hover("star-kind", |s| s.visible())
+                                .child(icon(sign, 10., t.surface)),
+                        )
+                })
+                // Its card has it, until that is in its place.
+                .when(crate::glide::flying(key), |d| d.opacity(0.))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let stars = this.owner.read(cx).look.stars;
+                    let stars = match stars.has(kind) {
+                        true => stars.without(kind),
+                        false => stars.moved(kind, usize::MAX),
+                    };
+                    this.set_stars(stars, cx);
+                }));
+            crate::glide::slot_across::<DraggedStar>(list, key, button)
+                .when(!only, |d| {
+                    d.on_drag(DraggedStar { kind, dark: t.dark }, {
+                        move |dragged, grab, window, cx| {
+                            crate::glide::start_free(
+                                list,
+                                key,
+                                at.is_some(),
+                                dragged,
+                                grab,
+                                window,
+                                cx,
+                            )
+                        }
+                    })
+                })
+                .when_some(at, |d, at| {
+                    d.on_drop(cx.listener(move |this, dragged: &DraggedStar, window, cx| {
+                        this.drop_star(dragged.kind, Some(at), window, cx)
+                    }))
+                })
+                .into_any_element()
+        };
+        let used = (in_use.list().iter().enumerate())
+            .map(|(at, kind)| star(*kind, Some(at), cx))
+            .collect();
+        let rest: Vec<AnyElement> = (in_use.rest().into_iter())
+            .map(|kind| star(kind, None, cx))
+            .collect();
+        stacked_row(
+            t,
+            &stars.label(),
+            &stars.detail(),
+            div()
+                .debug_selector(|| stars.id.into())
+                .flex()
+                .flex_col()
+                .w_full()
+                .gap(dp(10.))
+                .child(tray(t!("settings-stars-used"), true, used, cx))
+                .child(tray(t!("settings-stars-rest"), false, rest, cx)),
+        )
+    }
+
+    /// A star let go over those in use, on the one at place `to` or past the last, or over
+    /// the others (None): its card goes to the place it has there.
+    fn drop_star(
+        &mut self,
+        kind: StarKind,
+        to: Option<usize>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let was = self.owner.read(cx).look.stars;
+        if was.has(kind)
+            && let Some(to) = to
+        {
+            // In its own tray: where the others made room for it.
+            let near = crate::glide::drop_across(STARS_USED, window.mouse_position());
+            let near = near.and_then(|key| {
+                let mut list = was.list().iter();
+                list.position(|k| crate::glide::key_of(&k.name()) == key)
+            });
+            crate::glide::landed();
+            return self.set_stars(was.moved(kind, near.unwrap_or(to)), cx);
+        }
+        let stars = match to {
+            Some(to) => was.moved(kind, to),
+            None => was.without(kind),
+        };
+        let place = match to {
+            Some(_) => stars.list().iter().position(|k| *k == kind),
+            None => stars.rest().iter().position(|k| *k == kind),
+        };
+        let tray = self.star_trays[usize::from(to.is_some())].get();
+        let px = |size: f32| dp(size).to_pixels(window.rem_size());
+        let row = ((tray.size.width - px(8.)) / px(STAR_SIDE)).floor().max(1.) as usize;
+        let place = place.unwrap_or(0);
+        let at = |n: usize| px(4. + n as f32 * STAR_SIDE);
+        crate::glide::land_at(tray.origin + gpui::point(at(place % row), at(place / row)));
+        self.set_stars(stars, cx);
+    }
+
+    fn set_stars(&mut self, stars: crate::star_kinds::InUse, cx: &mut Context<Self>) {
+        self.owner
+            .update(cx, |n, cx| n.set_look(ListLook { stars, ..n.look }, cx));
     }
 
     /// Reading › Always load images from: the senders and domains whose remote images load
@@ -8061,10 +8283,141 @@ impl SettingsWindow {
             out.push(self.shared_mailboxes(t, &account, cx));
         }
         out.extend(self.mailboxes_group(t, &account, cx));
+        out.extend(self.sidebar_labels_group(t, &account, cx));
         out.push(self.smime_group(t, &account, cx));
         out.push(self.openpgp_group(t, &account, cx));
         out.extend(self.account_storage(t, &account.id, cx));
         out
+    }
+
+    /// An account's page › Folders (Labels on Gmail), folded at first: each of its folders,
+    /// labels and tags with a switch that hides it from the sidebar or shows it again (as
+    /// its right-click does). Those inside a hidden folder go with it: off, and not to be
+    /// turned on alone. Not a shared mailbox's folders, nor the one Done files into (the
+    /// sidebar leaves it out).
+    fn sidebar_labels_group(
+        &self,
+        t: &Theme,
+        account: &crate::settings::AccountRef,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let n = self.owner.read(cx);
+        if n.is_demo() {
+            return None;
+        }
+        let archive = account.mailboxes.archive.as_deref();
+        let labels: Vec<(String, String)> = (n.labels_of(&account.id).iter())
+            .filter(|label| label.shared.is_none() && Some(label.id.as_str()) != archive)
+            .map(|label| (label.id.clone(), label.name.clone()))
+            .collect();
+        if labels.is_empty() {
+            return None;
+        }
+        let names: Vec<&str> = labels.iter().map(|(_, name)| name.as_str()).collect();
+        // The folders listed above a folder, the nearest first.
+        let above = |name: &str| -> Vec<usize> {
+            let mut path = name;
+            let mut up = Vec::new();
+            while let Some((head, _)) = path.rsplit_once('/') {
+                if let Some(at) = names.iter().position(|n| *n == head) {
+                    up.push(at);
+                }
+                path = head;
+            }
+            up
+        };
+        let hidden: Vec<bool> = (labels.iter())
+            .map(|(id, _)| n.label_hidden(&account.id, id))
+            .collect();
+        let count = hidden.iter().filter(|h| **h).count();
+        let open = self.sidebar_labels_open.contains(&account.id);
+        let index = (n.settings.accounts.iter())
+            .position(|a| a.id == account.id)
+            .unwrap_or(0);
+        // Folders, or Labels where they are labels (Gmail).
+        let title: SharedString = if n.has_folders(&account.id) {
+            t!("sidebar-section-folders")
+        } else {
+            t!("sidebar-section-labels")
+        };
+        let said = if count > 0 {
+            t!("sidebar-hidden", n = count).to_string()
+        } else {
+            crate::i18n::number(labels.len() as u64)
+        };
+        let key = account.id.clone();
+        let header = self.fold_header(
+            t,
+            sidebar_labels_ids(index),
+            title,
+            Some(said),
+            open,
+            move |this: &mut SettingsWindow| {
+                if !this.sidebar_labels_open.remove(&key) {
+                    this.sidebar_labels_open.insert(key.clone());
+                }
+            },
+            cx,
+        );
+        let rows = open.then(|| {
+            (labels.iter().enumerate())
+                .map(|(at, (id, name))| {
+                    let up = above(name);
+                    // Its own part under a folder listed above it, a step in for each.
+                    let own = match up.first() {
+                        Some(parent) => (name.strip_prefix(names[*parent]))
+                            .and_then(|rest| rest.strip_prefix('/'))
+                            .unwrap_or(name),
+                        None => name,
+                    };
+                    let own = crate::keyboard::label_said(own).into_owned();
+                    let words = div()
+                        .pl(dp(16. * up.len() as f32))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(own.clone())
+                        .into_any_element();
+                    let switch_id = sidebar_label_switch_id(index, at);
+                    if up.iter().any(|parent| hidden[*parent]) {
+                        return row_with(
+                            t,
+                            words,
+                            "",
+                            still_switch(t, false)
+                                .id(switch_id)
+                                .role(Role::Switch)
+                                .aria_toggled(gpui::Toggled::False)
+                                .spoken(own, "")
+                                .aria_disabled(true)
+                                .opacity(0.4),
+                        );
+                    }
+                    let (account, id) = (account.id.clone(), id.clone());
+                    row_with(
+                        t,
+                        words,
+                        "",
+                        switch(t, switch_id, !hidden[at])
+                            .stop(self.stops.get(switch_id, cx).tab_stop(true).round(10.5), t)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.owner.update(cx, |n, cx| {
+                                    let hidden = n.label_hidden(&account, &id);
+                                    n.set_label_hidden(&account, &id, !hidden, cx);
+                                });
+                            }))
+                            .spoken(own, ""),
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(dp(8.))
+                .child(header)
+                .children(rows.map(|rows| group(t, None, rows)))
+                .into_any_element(),
+        )
     }
 
     /// An account's page › Mailboxes: the folder each of Archive, Trash, Spam, Sent and
@@ -8351,14 +8704,16 @@ impl SettingsWindow {
     fn mailbox_dialog(&self, t: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let pick = self.confirm_mailbox.as_ref()?;
         let folder = pick.name.as_str();
-        let (title, action) = if pick.role == nimbra_core::mail::Role::Spam {
+        let (title, detail, action) = if pick.role == nimbra_core::mail::Role::Spam {
             (
                 t!("settings-mailbox-spam-title", folder = folder),
+                t!("settings-mailbox-spam-emptied"),
                 t!("settings-mailbox-use-spam"),
             )
         } else {
             (
                 t!("settings-mailbox-trash-title", folder = folder),
+                t!("settings-mailbox-trash-emptied"),
                 t!("settings-mailbox-use-trash"),
             )
         };
@@ -8367,7 +8722,7 @@ impl SettingsWindow {
             Question {
                 id: "mailbox",
                 title,
-                detail: Some(t!("settings-mailbox-emptied")),
+                detail: Some(detail),
                 warnings: Vec::new(),
                 confirm: action,
                 on_cancel: Self::cancel_mailbox,
@@ -13472,6 +13827,40 @@ impl crate::glide::Card for DraggedSource {
     }
 }
 
+/// The trays of stars in Settings › Reading, as lists dragged in, and a star's side there.
+const STARS_USED: &str = "stars-used";
+const STARS_REST: &str = "stars-rest";
+const STAR_SIDE: f32 = 34.;
+
+/// A star being dragged in Settings › Reading, and what follows the pointer meanwhile.
+#[derive(Clone)]
+struct DraggedStar {
+    kind: StarKind,
+    dark: bool,
+}
+
+impl crate::glide::Card for DraggedStar {
+    fn card(
+        &self,
+        pose: crate::glide::Pose,
+        _: gpui::Point<gpui::Pixels>,
+        size: Option<gpui::Size<gpui::Pixels>>,
+    ) -> AnyElement {
+        let t = Theme::of(self.dark);
+        let star = div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(dp(STAR_SIDE))
+            .child(icon(self.kind.icon(), 17., self.kind.color(&t)));
+        crate::glide::lifted(star.into_any_element(), size, 8., pose.lift, &t)
+    }
+
+    fn scales(&self) -> bool {
+        false
+    }
+}
+
 /// An account being dragged to another place in Settings › Accounts, and what follows the
 /// pointer meanwhile: its row.
 #[derive(Clone)]
@@ -13616,6 +14005,34 @@ impl AccountPick {
             AccountPick::Filter => "filter-account",
         }
     }
+}
+
+/// An id made once for each name, as the controls keep their state by a `&'static str`.
+fn made_id(id: String) -> &'static str {
+    static IDS: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    let mut ids = IDS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(made) = ids.iter().find(|made| **made == id) {
+        return made;
+    }
+    let made: &'static str = Box::leak(id.into_boxed_str());
+    ids.push(made);
+    made
+}
+
+/// The switch of the `at`th folder on the page of the `account`th account
+/// (`sidebar_labels_group`).
+fn sidebar_label_switch_id(account: usize, at: usize) -> &'static str {
+    made_id(format!("sidebar-label-{account}-{at}"))
+}
+
+/// The ids of the `account`th account's folders fold (`sidebar_labels_group`).
+fn sidebar_labels_ids(account: usize) -> (&'static str, &'static str) {
+    (
+        made_id(format!("sidebar-labels-fold-{account}")),
+        made_id(format!("sidebar-labels-header-{account}")),
+    )
 }
 
 /// Gmail's settings, on the accounts tab, where "Send mail as" addresses are added.

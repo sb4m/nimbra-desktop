@@ -318,6 +318,10 @@ async fn count_search(
     asked: Vec<(Option<String>, Arc<mail::Client>)>,
     query: &str,
 ) -> Option<(usize, bool)> {
+    // No server knows how many have a kind of star.
+    if crate::star_kinds::Asks::of(query).is_some() {
+        return None;
+    }
     let counts = futures::future::join_all(asked.into_iter().map(|(_, client)| {
         let q = query.to_string();
         within(executor, move || client.search_count(&q))
@@ -444,7 +448,7 @@ fn facts(row: &Row) -> Row {
 
 /// Each account's labels by name (lowercased), for a named `in:` (`Query::matches`):
 /// `None` for the account shown.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct LabelIds(HashMap<Option<String>, Vec<(String, String)>>);
 
 impl LabelIds {
@@ -709,18 +713,22 @@ pub(super) fn matching(
     limit: usize,
 ) -> Vec<usize> {
     let today = nimbra_core::query::today();
-    // Trash and Spam only when the search says to look there (`in:`), as the servers.
-    let anywhere = query.has_place();
+    let mut by_account: HashMap<Option<&str>, (Query, bool)> = HashMap::new();
     let mut found: Vec<usize> = (0..index.len())
         .filter(|&k| {
             let entry = &index[k];
-            if !super::kept::found_by_search(&entry.facts.labels, anywhere) {
+            let account = entry.facts.account.as_deref();
+            let label = |name: &str| labels.id(account, name);
+            let (query, anywhere) = by_account.entry(account).or_insert_with(|| {
+                let query = super::kept::without_missing(query, label);
+                // Trash and Spam only when the search says to look there (`in:`), as the servers.
+                let anywhere = query.has_place();
+                (query, anywhere)
+            });
+            if !super::kept::found_by_search(&entry.facts.labels, *anywhere) {
                 return false;
             }
-            let account = entry.facts.account.as_deref();
-            query.matches(&entry.facts, &entry.text, today, |name| {
-                labels.id(account, name)
-            }) == Some(true)
+            query.matches(&entry.facts, &entry.text, today, label) == Some(true)
         })
         .collect();
     found.sort_by(|a, b| {
@@ -1188,6 +1196,10 @@ impl Nimbra {
                     let q = query.clone();
                     let of = account.clone().unwrap_or_else(|| here.clone());
                     let page = within(&executor, move || {
+                        // A kind of star is kept here, never on the server.
+                        if let Some(stars) = crate::star_kinds::Asks::of(&q) {
+                            return stars.page(&*client, &of, messages, PANEL_PAGE, None);
+                        }
                         // Conversations found by their notes too, or with has:note only
                         // those (`notes::Asks`).
                         let asks = crate::notes::Asks::of(&q);
@@ -1677,6 +1689,16 @@ impl Nimbra {
     /// is searched at once; a large one off the main thread (`finder_coming`), its hits put
     /// in when they come if nothing was typed since.
     fn local_hits(&mut self, query: &str, generation: u64, cx: &mut Context<Self>) -> Vec<Hit> {
+        // Listed conversations with the kind of star asked for (`star_kinds::Asks`).
+        if let Some(stars) = crate::star_kinds::Asks::of(query) {
+            let found = |mail: &&Mail| self.star_found(mail, &stars);
+            return self
+                .mails
+                .iter()
+                .filter(found)
+                .map(Hit::from_mail)
+                .collect();
+        }
         // Listed conversations found by their notes; with has:note only those.
         let asks = crate::notes::Asks::of(query);
         let noted: Vec<Hit> = self
@@ -1955,6 +1977,8 @@ impl Nimbra {
         let open = open_mail.as_ref().and_then(|m| m.id.clone());
         // Opened afresh for this search (`open_found`), even if it was open before it.
         self.opened = None;
+        self.stepped = 0;
+        self.stepped_in = None;
         self.close_finder(cx);
         let text = query.to_string();
         self.search
@@ -2359,6 +2383,7 @@ impl Nimbra {
                         hit.unread
                             .then(|| t!("list-filter-unread"))
                             .iter()
+                            .chain(&self.star_said(&hit.mail))
                             .chain([&hit.subject, &hit.time]),
                     )
                 });
@@ -2454,15 +2479,17 @@ impl Nimbra {
                                 // every result is the same height.
                                 // Cut with "…" by measure: GPUI's own truncation crops instead.
                                 // Files attached: a paperclip right after the subject, which
-                                // is cut shorter to make room for it.
+                                // is cut shorter to make room for it, as for its star before.
                                 .map(|d| {
+                                    const STAR: f32 = 13.;
+                                    let star = self.star_kind(&hit.mail);
                                     let attached = Attached::of(&hit.mail);
                                     let files = attached.any();
                                     let room = if files {
                                         attached.width() + HIT_PILL_GAP
                                     } else {
                                         0.
-                                    };
+                                    } + star.map_or(0., |_| STAR + HIT_PILL_GAP);
                                     d.child(
                                         div()
                                             .flex()
@@ -2470,6 +2497,18 @@ impl Nimbra {
                                             .h(dp(lines.second))
                                             .line_height(dp(lines.line))
                                             .gap(dp(HIT_PILL_GAP))
+                                            .children(star.map(|kind| {
+                                                div()
+                                                    .flex_none()
+                                                    .debug_selector(move || {
+                                                        format!("hit-star-{kind:?}")
+                                                    })
+                                                    .child(icon(
+                                                        kind.icon(),
+                                                        STAR,
+                                                        self.star_color(kind, t),
+                                                    ))
+                                            }))
                                             .child(
                                                 div()
                                                     .min_w(dp(0.))
@@ -2834,15 +2873,20 @@ impl Nimbra {
             self.all_next.remove(&search);
             self.more_failed.remove(&search);
         }
+        self.search_cache = None;
+        self.search_found_here = None;
         self.search_words = read_query(&query).map_or_else(Vec::new, |q| found_words(&q));
         self.query = self.asked_for(&typed);
         // Before the list goes, as on the way to a mailbox (`enter_mailbox`).
         self.keep_undo_away();
         self.mailbox = view;
+        self.stepped = 0;
+        self.stepped_in = None;
+        self.prefetch_owed = false;
         self.back.clear();
         self.forward.clear();
         self.palette = false;
-        self.unread_only = false;
+        self.carry_unread();
         self.pending_focus = Some(self.focus.clone());
         if self.is_demo() {
             self.selected = self.visible().first().copied().unwrap_or(0);
@@ -2894,7 +2938,10 @@ impl Nimbra {
             .search_total
             .as_ref()
             .filter(|(query, _)| *query == self.query && self.mailbox.base() == View::Search)?;
-        let whole = !self.fetching() && !self.next_pages.contains_key(&self.mailbox);
+        let whole = !self.fetching()
+            && !self.searching_here()
+            && !self.has_search_cache_page()
+            && !self.next_pages.contains_key(&self.mailbox);
         Some(if whole {
             (self.mails.len(), true)
         } else {
@@ -3630,6 +3677,7 @@ mod tests {
             has_invite: None,
             people: Vec::new(),
             shapes: Vec::new(),
+            urgent: false,
         };
         let mails = found_mails(vec![
             (
@@ -3712,6 +3760,44 @@ mod tests {
         assert!(!found("in:trash"));
         assert!(!found("from:nobody-here"));
         assert!(!found(&format!("{subject} category:updates")));
+    }
+
+    #[test]
+    fn not_in_missing_label_matches_per_account_without_pulling_in_trash() {
+        let mut inbox = crate::data::inbox().remove(0);
+        inbox.labels = vec!["INBOX".into()];
+        inbox.timestamp_ms = 40;
+        let mut trashed = inbox.clone();
+        trashed.labels = vec!["TRASH".into()];
+        trashed.timestamp_ms = 30;
+        let mut filed = inbox.clone();
+        filed.account = Some("a1".into());
+        filed.labels = vec!["INBOX".into(), "p1".into()];
+        filed.timestamp_ms = 20;
+        let mut other = inbox.clone();
+        other.account = Some("a2".into());
+        other.timestamp_ms = 10;
+        let index = [inbox, trashed, filed, other].map(|mail| Searchable {
+            text: nimbra_core::query::haystack(&mail),
+            facts: facts(&mail),
+            ..entry("", 0)
+        });
+        let mut ids = HashMap::new();
+        ids.insert(
+            Some("a1".to_string()),
+            vec![("projects".to_string(), "p1".to_string())],
+        );
+        let labels = LabelIds(ids);
+        let from = index[0].facts.header.from.address.clone();
+        assert_eq!(
+            matching(
+                &index,
+                &query(&format!("from:{from} -in:Projects")),
+                &labels,
+                8
+            ),
+            [0, 3]
+        );
     }
 
     #[test]

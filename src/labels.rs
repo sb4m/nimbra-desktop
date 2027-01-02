@@ -39,6 +39,14 @@ pub(super) enum MoveTarget {
     Spam,
 }
 
+/// What a move into a label leaves behind: the inbox, one folder or label, or nothing
+/// (`say`: tell the user it was only labelled).
+enum MoveFrom {
+    Inbox,
+    Folder(String),
+    Nowhere { say: bool },
+}
+
 impl Nimbra {
     /// Changes the label list, keeping the open label mailbox pointing at the same label.
     fn change_labels(
@@ -726,7 +734,8 @@ impl Nimbra {
     }
 
     /// The order `account`'s labels were dragged into keeps the places of renamed labels
-    /// under the ids they are listed by now (an IMAP folder's is its name).
+    /// under the ids they are listed by now (an IMAP folder's is its name), and those
+    /// hidden from the sidebar stay hidden.
     fn move_label_order(&mut self, account: &str, moved: &[(String, String)]) {
         if moved.is_empty() {
             return;
@@ -736,13 +745,16 @@ impl Nimbra {
             .map(|(from, to)| (from.as_str(), to.as_str()))
             .collect();
         let orders = &mut self.settings.sidebar_order;
-        for id in orders
-            .get_mut(&format!("labels:{account}"))
-            .into_iter()
-            .flatten()
-        {
-            if let Some(&to) = moved.get(id.as_str()) {
-                *id = to.to_string();
+        // And those hidden (`keyboard::Sidebar::hidden_key`) stay hidden.
+        let keys = [
+            format!("labels:{account}"),
+            crate::keyboard::hidden_labels_key(account),
+        ];
+        for key in &keys {
+            for id in orders.get_mut(key).into_iter().flatten() {
+                if let Some(&to) = moved.get(id.as_str()) {
+                    *id = to.to_string();
+                }
             }
         }
     }
@@ -814,8 +826,21 @@ impl Nimbra {
                     if this.labels_of(&account).iter().any(|l| l.id == id) {
                         this.take_label_out(&account, &id, cx);
                     }
-                    // An IMAP folder's id is its name: one made again by it is not muted.
-                    if this.settings.mute_label(&account, &id, false) {
+                    // An IMAP folder's id is its name: one made again by it is not muted or hidden.
+                    let mut changed = this.settings.mute_label(&account, &id, false);
+                    let hidden_key = crate::keyboard::hidden_labels_key(&account);
+                    if let Some(ids) = this.settings.sidebar_order.get_mut(&hidden_key) {
+                        let before = ids.len();
+                        ids.retain(|h| *h != id);
+                        let empty = ids.is_empty();
+                        if empty || ids.len() != before {
+                            changed = true;
+                        }
+                        if empty {
+                            this.settings.sidebar_order.remove(&hidden_key);
+                        }
+                    }
+                    if changed {
                         this.save_settings(cx);
                     }
                     cx.notify();
@@ -2686,83 +2711,254 @@ impl Nimbra {
                 if !self.labels_of(&account).iter().any(|l| l.id == label_id) {
                     return;
                 }
-                let aside = self.aside();
-                let rows = self.targets();
-                let threads: Vec<String> = rows
-                    .iter()
-                    .filter_map(|&row| self.mails[row].id.clone())
-                    .collect();
-                let name = self
-                    .labels_of(&account)
-                    .iter()
-                    .find(|l| l.id == label_id)
-                    .map(|l| l.name.clone())
-                    .unwrap_or_default();
                 // Out of the open folder or label too, as Gmail's Move to does: the rows
                 // leave it at once, as out of the inbox. A tag stays on.
                 let from = self.open_label_left(&account, &label_id);
-                // The label goes first, and the threads leave after it, so none is
-                // archived before it is in the label.
-                // Those with a message in it already: which of their messages are not is
-                // asked first, and the label waits for the answer, so that Undo takes it
-                // off those alone.
-                let partly: Vec<String> = rows
-                    .iter()
-                    .filter(|&&row| self.mails[row].labels.contains(&label_id))
-                    .filter_map(|&row| self.mails[row].id.clone())
-                    .collect();
-                for thread in &threads {
-                    self.moved_part.remove(&(thread.clone(), account.clone()));
-                }
-                let outer = self.tick_after.take();
-                self.tick_after = if leaves || from.is_some() {
-                    self.filed_before(&account, partly, &label_id, outer.clone(), cx)
+                if leaves {
+                    self.move_targets(&label_id, &account, MoveFrom::Inbox, true, cx);
+                } else if self.open_label(&account).is_some() {
+                    let out = match from {
+                        Some(from) => MoveFrom::Folder(from),
+                        None => MoveFrom::Nowhere { say: false },
+                    };
+                    self.move_targets(&label_id, &account, out, true, cx);
                 } else {
-                    None
-                }
-                .or(outer.clone());
-                self.move_out_of = from.clone().filter(|_| !leaves);
-                let after = self.labelled(label_id.clone(), false, cx);
-                self.move_out_of = None;
-                self.tick_after = outer;
-                if let Some(from) = from.filter(|_| !leaves) {
-                    let shown = aside == Some(self.selected);
-                    for (&row, thread) in rows.iter().zip(&threads) {
-                        self.lift_row(row, mail::Change::Archive);
-                        let key = (thread.clone(), account.clone());
-                        self.moved.insert(key.clone(), label_id.clone());
-                        self.left_folder.insert(key, from.clone());
-                    }
-                    self.history_groups
-                        .truncate(self.history_groups.len() - rows.len());
-                    self.history_groups.push(rows.len());
-                    match aside {
-                        Some(_) if shown => self.load_selected(cx),
-                        Some(_) => {}
-                        None if self.acts_on_group() => self.group_removed(&rows, cx),
-                        None => {
-                            self.picked.clear();
-                            self.after_removed(cx);
-                        }
-                    }
-                    self.offer_undo(moved_pill(&name, rows.len()), cx);
-                    cx.notify();
-                } else if leaves {
-                    for thread in threads {
-                        self.moved
-                            .insert((thread, account.clone()), label_id.clone());
-                    }
-                    // In the queue as the move it is, not as Done.
-                    self.jobs.naming = Some(super::queue::Kind::Move {
-                        label: label_id.clone(),
-                        name,
-                    });
-                    self.gather_after(Some(after), cx, move |this, cx| match aside {
-                        Some(row) => this.remove_thread(row, mail::Change::Archive, cx),
-                        None => this.remove_selected(mail::Change::Archive, cx),
-                    });
+                    self.move_found(&label_id, &account, cx);
                 }
             }
+        }
+    }
+
+    /// `move_selected` where the list is of no one place (found by a search, or Starred,
+    /// Done or All Mail): each conversation leaves where it is, as it does from that place's
+    /// own list. Those in the inbox leave it; of the others, those in a folder of an account
+    /// that keeps folders leave it (the first, of one in several), its Archive folder too,
+    /// for another folder. What is left is in no place to leave (in Sent, or only labelled):
+    /// it gets the label, which is said.
+    fn move_found(&mut self, label_id: &str, account: &str, cx: &mut Context<Self>) {
+        // Sent, Drafts, Trash and the like list what is in one place, which a label never
+        // took it out of.
+        let found = matches!(
+            self.mailbox.base(),
+            View::Search | View::Starred | View::Done | View::AllMail | View::Important
+        );
+        if !found {
+            self.move_targets(
+                label_id,
+                account,
+                MoveFrom::Nowhere { say: false },
+                true,
+                cx,
+            );
+            return;
+        }
+        let labels = self.labels_of(account);
+        let folder = labels
+            .iter()
+            .any(|l| l.id == label_id && !keyboard::is_tag(l));
+        let folders = folder && self.has_folders(account);
+        let all = self.targets();
+        if all.is_empty() {
+            return;
+        }
+        let mut inbox = Vec::new();
+        let mut filed: Vec<(String, Vec<usize>)> = Vec::new();
+        let mut others = Vec::new();
+        for &row in &all {
+            let on = &self.mails[row].labels;
+            // Its folder, or the Archive folder what is done is kept in there.
+            let left = match folders {
+                true => folders_left(self.labels_of(account), on, label_id)
+                    .into_iter()
+                    .next()
+                    .or_else(|| on.iter().find(|l| *l == "ARCHIVE").cloned()),
+                false => None,
+            };
+            if on.iter().any(|l| l == "INBOX") {
+                inbox.push(row);
+            } else if let Some(folder) = left {
+                match filed.iter_mut().find(|(from, _)| *from == folder) {
+                    Some((_, rows)) => rows.push(row),
+                    None => filed.push((folder, vec![row])),
+                }
+            } else {
+                others.push(row);
+            }
+        }
+        let mut groups: Vec<(MoveFrom, Vec<usize>)> = Vec::new();
+        if !inbox.is_empty() {
+            groups.push((MoveFrom::Inbox, inbox));
+        }
+        groups.extend(
+            filed
+                .into_iter()
+                .map(|(from, rows)| (MoveFrom::Folder(from), rows)),
+        );
+        if !others.is_empty() {
+            let say = groups.is_empty();
+            groups.push((MoveFrom::Nowhere { say }, others));
+        }
+        // All in one kind of place, as mostly: moved as from that place's own list.
+        if groups.len() == 1
+            && let Some((from, _)) = groups.pop()
+        {
+            self.move_targets(label_id, account, from, true, cx);
+            return;
+        }
+        // Each kind by itself, as the rows a menu acts on beside what is picked
+        // (`targets_for`): selection, picked rows, Undo pill and view updates wait until all
+        // parts are through.
+        let meant = self.targets_for.take();
+        let before = self.history_groups.len();
+        let mut moved = Vec::new();
+        for (from, rows) in groups {
+            if !matches!(from, MoveFrom::Nowhere { .. }) {
+                moved.extend(rows.iter().copied());
+            }
+            self.targets_for = Some(rows);
+            self.move_targets(label_id, account, from, false, cx);
+        }
+        self.targets_for = meant;
+        // One Undo for all of them, as they were moved in one go.
+        let before = before.min(self.history_groups.len());
+        let taken: usize = self.history_groups.drain(before..).sum();
+        if taken > 0 {
+            self.history_groups.push(taken);
+        }
+        if !moved.is_empty() {
+            if self.acts_on_group() {
+                self.group_removed(&moved, cx);
+            } else {
+                self.picked.clear();
+                self.select_first();
+                self.after_removed(cx);
+            }
+            let name = self
+                .labels_of(account)
+                .iter()
+                .find(|l| l.id == label_id)
+                .map(|l| l.name.clone())
+                .unwrap_or_default();
+            self.offer_undo(moved_pill(&name, moved.len()), cx);
+        }
+        cx.notify();
+    }
+
+    /// Moves the targets, all of `account`, into its label `label_id`, leaving `from`.
+    /// With `settle` false (one part of a split move in `move_found`), selection, picked
+    /// rows, Undo pill and view updates wait for the caller to finish once all parts run.
+    fn move_targets(
+        &mut self,
+        label_id: &str,
+        account: &str,
+        from: MoveFrom,
+        settle: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let (label_id, account) = (label_id.to_string(), account.to_string());
+        let aside = self.aside();
+        let rows = self.targets();
+        if rows.is_empty() {
+            return;
+        }
+        let threads: Vec<String> = rows
+            .iter()
+            .filter_map(|&row| self.mails[row].id.clone())
+            .collect();
+        let name = self
+            .labels_of(&account)
+            .iter()
+            .find(|l| l.id == label_id)
+            .map(|l| l.name.clone())
+            .unwrap_or_default();
+        // The label goes first, and the threads leave after it, so none is
+        // archived before it is in the label.
+        // Those with a message in it already: which of their messages are not is
+        // asked first, and the label waits for the answer, so that Undo takes it
+        // off those alone.
+        let partly: Vec<String> = rows
+            .iter()
+            .filter(|&&row| self.mails[row].labels.contains(&label_id))
+            .filter_map(|&row| self.mails[row].id.clone())
+            .collect();
+        for thread in &threads {
+            self.moved_part.remove(&(thread.clone(), account.clone()));
+        }
+        let outer = self.tick_after.take();
+        self.tick_after = if !matches!(from, MoveFrom::Nowhere { .. }) {
+            self.filed_before(&account, partly, &label_id, outer.clone(), cx)
+        } else {
+            None
+        }
+        .or(outer.clone());
+        self.move_out_of = match &from {
+            MoveFrom::Folder(folder) => Some(folder.clone()),
+            _ => None,
+        };
+        let stays = matches!(from, MoveFrom::Nowhere { say: true });
+        let after = self.labelled(label_id.clone(), stays, cx);
+        self.move_out_of = None;
+        self.tick_after = outer;
+        match from {
+            MoveFrom::Folder(from) => {
+                for thread in threads {
+                    let key = (thread, account.clone());
+                    self.moved.insert(key.clone(), label_id.clone());
+                    self.left_folder.insert(key, from.clone());
+                }
+                if !settle {
+                    self.lift_rows(&rows, mail::Change::Archive);
+                    return;
+                }
+                match aside {
+                    Some(row) => {
+                        let shown = row == self.selected;
+                        self.lift_row(row, mail::Change::Archive);
+                        if shown {
+                            self.load_selected(cx);
+                        }
+                    }
+                    None if self.acts_on_group() => {
+                        self.lift_rows(&rows, mail::Change::Archive);
+                        self.group_removed(&rows, cx);
+                    }
+                    None if self.acts_on_many() => {
+                        self.lift_rows(&rows, mail::Change::Archive);
+                        self.picked.clear();
+                        self.select_first();
+                        self.after_removed(cx);
+                    }
+                    None => {
+                        self.lift_row(rows[0], mail::Change::Archive);
+                        self.picked.clear();
+                        self.after_removed(cx);
+                    }
+                }
+                self.offer_undo(moved_pill(&name, rows.len()), cx);
+                cx.notify();
+            }
+            MoveFrom::Inbox => {
+                for thread in threads {
+                    self.moved
+                        .insert((thread, account.clone()), label_id.clone());
+                }
+                // In the queue as the move it is, not as Done.
+                self.jobs.naming = Some(super::queue::Kind::Move {
+                    label: label_id.clone(),
+                    name,
+                });
+                self.gather_after(Some(after), cx, move |this, cx| {
+                    if !settle {
+                        this.take_out_rows(&rows, mail::Change::Archive, true, cx);
+                    } else {
+                        match aside {
+                            Some(row) => this.remove_thread(row, mail::Change::Archive, cx),
+                            None => this.remove_selected(mail::Change::Archive, cx),
+                        }
+                    }
+                });
+            }
+            MoveFrom::Nowhere { .. } => {}
         }
     }
 
@@ -3255,7 +3451,13 @@ impl Nimbra {
         let (left, off) = match &client {
             Some(client) if client.folders_only() => {
                 let labels = self.labels_of(self.account_of(mail));
-                (folders_left(labels, &mail.labels, &label_id), Vec::new())
+                let mut left = folders_left(labels, &mail.labels, &label_id);
+                if let Some(out) = &self.move_out_of
+                    && !left.contains(out)
+                {
+                    left.push(out.clone());
+                }
+                (left, Vec::new())
             }
             _ => {
                 let off: Vec<String> = self.move_out_of.iter().cloned().collect();
@@ -3548,6 +3750,68 @@ impl Nimbra {
         drop(self.labelled(label_id, true, cx));
     }
 
+    /// The labels the Label menu offers on the open or picked threads: those of their account,
+    /// or of the shared mailbox they are in (`target_labels`). None when they are from several.
+    /// On Proton Mail Bridge, and on an IMAP account that keeps tags, only its labels or tags:
+    /// one of its folders would move the mail, as Move to does.
+    pub(super) fn labels_to_put(&self) -> Vec<mail::Label> {
+        let Some(account) = self.targets_account() else {
+            return Vec::new();
+        };
+        let mut labels = self.target_labels(&account);
+        if keyboard::on_bridge(&labels) || self.keeps_tags(&account) {
+            labels.retain(keyboard::is_tag);
+        }
+        labels
+    }
+
+    /// The labels 1 to 9 put on, by their place in `labels` (`labels_to_put`, whose tree is
+    /// `tree`): the first nine at its top, in the order they were dragged into in the sidebar.
+    /// Those inside another have no number, as the menu opens with them folded away.
+    pub(super) fn numbered(&self, labels: &[mail::Label], tree: &[PickLabel]) -> Vec<usize> {
+        let top: Vec<usize> = (tree.iter().filter(|label| label.depth == 0))
+            .map(|label| label.item)
+            .collect();
+        let order = (self.targets_account())
+            .and_then(|account| {
+                self.settings
+                    .sidebar_order
+                    .get(&format!("labels:{account}"))
+            })
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let mut numbered = keyboard::arrange(&top, order, |item| Some(labels[item].id.clone()));
+        numbered.truncate(9);
+        numbered
+    }
+
+    /// 1 to 9 (`templates::picked_by`): puts the label of that number (`numbered`) on the open
+    /// or picked threads, or takes it off when each has it, as the Label menu does.
+    pub(super) fn number_label(&mut self, number: usize, cx: &mut Context<Self>) {
+        if self.is_demo() || self.targets_in_folders() {
+            return;
+        }
+        let labels = self.labels_to_put();
+        let tree = pick_tree(&labels, &t!("app-view-inbox"));
+        let numbered = self.numbered(&labels, &tree);
+        let Some(label) = numbered.get(number).map(|item| &labels[*item]) else {
+            return;
+        };
+        let rows: Vec<usize> = (self.targets().into_iter())
+            .filter(|row| !self.done[*row])
+            .collect();
+        if rows.is_empty() {
+            return;
+        }
+        let off = self.toggle_label(rows, label.id.clone(), cx);
+        self.notice = Some(if off {
+            unlabelled_words(&label.name)
+        } else {
+            labelled_words(&label.name, label.is_tag())
+        });
+        cx.notify();
+    }
+
     /// The rows the open menu is for (`menu_for`), while each is still listed.
     fn menu_rows(&self) -> Option<Vec<usize>> {
         let threads = &self.menu_for.as_ref()?.threads;
@@ -3588,9 +3852,17 @@ impl Nimbra {
         if !self.labels_of(&account).iter().any(|l| l.id == id) {
             return None;
         }
-        // After the tick before it, however fast they come.
+        self.toggle_label(rows, id, cx);
+        Some(self.label_ticks())
+    }
+
+    /// Puts label `id` on the threads at `rows`, all of one account, or takes it off them when
+    /// each has it already; whether it took it off.
+    fn toggle_label(&mut self, rows: Vec<usize>, id: String, cx: &mut Context<Self>) -> bool {
+        // After the one before it, however fast they come.
         self.tick_after = self.ticked.take();
-        let over = if rows.iter().all(|&row| self.mails[row].labels.contains(&id)) {
+        let off = rows.iter().all(|&row| self.mails[row].labels.contains(&id));
+        let over = if off {
             self.remove_label_from(&rows, id, cx)
         } else {
             // `labelled` closes the menu, which stays.
@@ -3601,7 +3873,7 @@ impl Nimbra {
         };
         self.tick_after = None;
         self.ticked = Some(over);
-        Some(self.label_ticks())
+        off
     }
 
     /// `apply_label`, over once the server has the label on every thread (`gather_after`).
@@ -3755,6 +4027,30 @@ fn labelled_words(name: &str, tag: bool) -> SharedString {
     } else {
         t!("labels-labelled", name = short(&name, 30))
     }
+}
+
+/// The number, from 0, of the label a key puts on in the mail view: 1 to 9, where its other
+/// letters work too (`shortcuts::MAIL`), and once for a key held down.
+pub(super) fn number_pressed(
+    event: &gpui::KeyDownEvent,
+    window: &Window,
+    cx: &mut App,
+) -> Option<usize> {
+    let number = super::templates::picked_by(&event.keystroke, cx)?;
+    let mail = gpui::KeyBindingContextPredicate::parse(crate::shortcuts::MAIL).ok()?;
+    if event.is_held || mail.depth_of(&window.context_stack()).is_none() {
+        return None;
+    }
+    cx.stop_propagation();
+    Some(number)
+}
+
+/// That a label or tag was taken off.
+fn unlabelled_words(name: &str) -> SharedString {
+    t!(
+        "labels-taken-off",
+        name = short(&keyboard::label_said(name), 30)
+    )
 }
 
 /// Those of `labels` mail in the shared mailbox `group` (`shared_group_of`) can be moved to
@@ -4011,6 +4307,23 @@ pub(super) fn pick_tree(labels: &[mail::Label], inbox: &str) -> Vec<PickLabel> {
         });
     }
     tree
+}
+
+/// The number beside each of the Label menu's `items`, which picks it there too (`numbered`).
+/// Left out when a label's name has that digit ("2026"): typed, it finds the label instead.
+pub(super) fn label_numbers(
+    tree: &[PickLabel],
+    numbered: &[usize],
+    items: usize,
+) -> Vec<SharedString> {
+    let mut numbers = vec![SharedString::default(); items];
+    for (number, &item) in numbered.iter().enumerate() {
+        let key = (number + 1).to_string();
+        if !tree.iter().any(|label| label.whole.contains(&key)) {
+            numbers[item] = key.into();
+        }
+    }
+    numbers
 }
 
 /// The rows of `tree` the menu shows: those not under a folded label (not in `open`), or,
