@@ -122,6 +122,8 @@ pub enum Event {
     },
     /// The conversations' notes were read, or one changed (`notes`).
     Notes,
+    /// The kinds of star were read, or one changed (`star_kinds`).
+    Stars,
     /// The Reply later pile was read, or changed (`reply_later`).
     ReplyLater,
     /// The colour rules were read, or changed (`color_rules_kept`).

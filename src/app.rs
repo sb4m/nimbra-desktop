@@ -218,6 +218,11 @@ use list::*;
 mod note_card;
 #[path = "reply_later_run.rs"]
 mod reply_later_run;
+#[path = "star_menu.rs"]
+mod star_menu;
+#[cfg(test)]
+#[path = "star_tests.rs"]
+mod star_tests;
 
 #[path = "person_card.rs"]
 mod person_card;
@@ -2708,6 +2713,14 @@ pub struct Nimbra {
     list_width: f32,
     /// No split and row density (`list_look.rs`).
     look: crate::list_look::ListLook,
+    /// The conversations whose star was clicked last, and when: again right after, it goes
+    /// on to the next star (`next_star`).
+    star_clicked: Option<(Vec<ThreadKey>, std::time::Instant)>,
+    /// Starred showing only this kind of star, picked from its chips (`star_chips`).
+    star_filter: Option<crate::star_kinds::StarKind>,
+    /// The kinds of star each account's starred mail has beyond the rows listed, by
+    /// account id (`look_for_stars`).
+    stars_there: HashMap<String, Vec<crate::star_kinds::StarKind>>,
     /// The group whose row the keys are on, by its entry (`SenderGroup::entry`): nothing of it is
     /// open, and no conversation is aimed at.
     group_cursor: Option<String>,
@@ -3625,6 +3638,9 @@ impl Nimbra {
             list_open: std::env::var("NIMBRA_LIST").as_deref() != Ok("closed"),
             list_by_back: false,
             list_width,
+            star_clicked: None,
+            star_filter: None,
+            stars_there: HashMap::new(),
             look: {
                 let mut look = crate::list_look::load();
                 // NIMBRA_SCREEN=grouped and its like show the sample grouped.
@@ -4301,6 +4317,8 @@ impl Nimbra {
         }
         this.watch_news(cx);
         cx.background_spawn(async { crate::notes::load() }).detach();
+        cx.background_spawn(async { crate::star_kinds::load() })
+            .detach();
         cx.background_spawn(async { crate::reply_later::load() })
             .detach();
         cx.background_spawn(async { crate::color_rules_kept::load() })
@@ -5776,6 +5794,9 @@ impl Nimbra {
         if self.is_demo() && !self.sample_listed_here(i) {
             return false;
         }
+        if self.star_filtered(&self.mails[i]) {
+            return false;
+        }
         // Files: each listed file's conversation (the sample's that have one).
         if self.in_files() {
             return !self.done[i] && (!self.is_demo() || self.files_hold(i));
@@ -5790,11 +5811,15 @@ impl Nimbra {
                 !self.done[i] && self.smart_takes(&self.mails[i])
             }
             (true, View::Search) if self.later_shown() => self.is_later(&self.mails[i]),
+            (true, View::Search) if let Some(stars) = crate::star_kinds::Asks::of(demo_query) => {
+                !self.done[i] && self.star_found(&self.mails[i], &stars)
+            }
             (true, View::Search) => {
                 let asks = crate::notes::Asks::of(demo_query);
                 let found = !asks.alone() && finder::sample_found(&self.mails[i], demo_query);
                 !self.done[i] && (found || self.note_found(&self.mails[i], &asks))
             }
+            (true, View::Starred) => !self.done[i] && self.mails[i].starred,
             (true, View::Drafts) => self.mails[i].is_sample_draft(),
             (true, View::Promotions) => !self.done[i] && self.mails[i].header.unsubscribe.is_some(),
             (true, View::Inbox | View::ALL_INBOXES) if self.mails[i].is_sample_draft() => false,
@@ -7311,7 +7336,7 @@ impl Nimbra {
         // Not under a folded Everything else (`in_sections`): its rows are not shown. Nor under
         // Unread with nothing unread: its list never fills, and every page would load. Nor
         // from the server under a date folded at the end, which would load all of it.
-        let seeking = self.seeking_unread();
+        let seeking = self.seeking_unread() || self.seeking_star();
         if self.more_to_list()
             && !self.unread_empty()
             && (self.can_page_search_cache()
@@ -7335,6 +7360,7 @@ impl Nimbra {
                         || this.page_near()
                         || this.next_page_coming()
                         || this.seeking_unread()
+                        || this.seeking_star()
                     {
                         this.load_more(cx);
                     }
@@ -7446,6 +7472,7 @@ impl Nimbra {
         }
         self.watch_edge(window, cx);
         self.settle_unread(cx);
+        self.keep_star_filter(cx);
         let place = self.sidebar_place(0.);
         if place.is_none() {
             // Nothing see-through to blur behind (`erase::sidebar` says where it is).
@@ -7465,6 +7492,7 @@ impl Nimbra {
         let empty = !self.any_visible()
             && !self.in_files()
             && !self.seeking_unread()
+            && !self.seeking_star()
             && !self.unread_empty();
         // An inbox known to be empty, checked again: the sky, waiting.
         // Also while it opens to what was empty last time.

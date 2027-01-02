@@ -3402,17 +3402,18 @@ impl Nimbra {
         }
     }
 
-    /// Mark as read or unread, Star (lit when `starred`), Label, Move to, quick actions (once there is one)
+    /// Mark as read or unread, Star (`star`, lit when there is one), Label, Move to, quick actions (once there is one)
     /// and More: the reading toolbar's icons on its right, for the open thread or the picked ones. No
     /// Label where they are in folders. The first four with their words when `worded`.
     pub(super) fn last_actions(
         &self,
         d: Div,
         t: &Theme,
-        starred: bool,
+        star: Option<crate::star_kinds::StarKind>,
         worded: bool,
         cx: &mut Context<Self>,
     ) -> Div {
+        let starred = star.is_some();
         // Mark as unread for what is read (an open conversation, nearly always), else Mark as
         // read; for several, as `toggle_unread` does to them.
         let unread = if self.picked.len() >= 2 {
@@ -3443,11 +3444,6 @@ impl Nimbra {
         let star_moves = (self.targets().iter())
             .filter_map(|&row| self.mails.get(row))
             .find_map(|mail| self.icon_moves.on(Act::Star, &self.thread_key(mail)));
-        let star = if starred {
-            "reading-remove-star"
-        } else {
-            "reading-star"
-        };
         d.when(!self.in_scheduled() && !self.in_drafts(), |d| {
             d.child(
                 button(read_icon, read_word, None)
@@ -3464,22 +3460,21 @@ impl Nimbra {
             )
         })
         .child(
-            button(
-                crate::flags::icon(if starred { "star-fill" } else { "star" }),
-                t!("reading-star"),
-                star_moves,
-            )
-            .id("star")
-            .accessibility_id("reader-star")
-            .press(t)
-            .role(gpui::Role::Button)
-            .labelled_tip(
-                t.dark,
-                crate::i18n::lookup(star, None),
-                crate::shortcuts::label("toggle-star"),
-            )
-            .when(starred, |d| d.bg(t.selected))
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_star(cx))),
+            self.with_star_menu(
+                self.star_button(t, star, worded, star_moves)
+                    .id("star")
+                    .accessibility_id("reader-star")
+                    .press(t)
+                    .role(gpui::Role::Button)
+                    .labelled_tip(
+                        t.dark,
+                        self.star_words(starred),
+                        crate::shortcuts::label("toggle-star"),
+                    )
+                    .when(starred, |d| d.bg(t.selected))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_star(cx))),
+                cx,
+            ),
         )
         .when(!self.targets_in_folders(), |d| {
             d.child(
@@ -3752,7 +3747,7 @@ impl Nimbra {
                         .map(|d| self.first_actions(d, t, narrow, cx))
                         .when(words.answers, |d| self.answers(d, t, cx))
                         .child(div().flex_1())
-                        .map(|d| self.last_actions(d, t, m.starred, words.last, cx))
+                        .map(|d| self.last_actions(d, t, self.star_kind(m), words.last, cx))
                         // The previous and next thread (also J and K, and the list).
                         .when(!narrow, |d| {
                             d.child(toolbar_rule(t, 7., 7.))
@@ -9254,6 +9249,18 @@ pub(super) fn action_button_moving(
     worded: bool,
     motion: Option<Motion>,
 ) -> Div {
+    action_button_in(t, name, t.text2, label, worded, motion)
+}
+
+/// `action_button`, its icon in `color`, making `motion`.
+pub(super) fn action_button_in(
+    t: &Theme,
+    name: &str,
+    color: gpui::Hsla,
+    label: &str,
+    worded: bool,
+    motion: Option<Motion>,
+) -> Div {
     let hover = t.hover;
     div()
         .flex()
@@ -9267,7 +9274,7 @@ pub(super) fn action_button_moving(
         .own_press()
         .text_color(t.text2)
         .hover(move |s| s.bg(hover))
-        .child(with_motion(icon(name, 16., t.text2), motion))
+        .child(with_motion(icon(name, 16., color), motion))
         .when(worded, |d| {
             d.child(
                 div()
