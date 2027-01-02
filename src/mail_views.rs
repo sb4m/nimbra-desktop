@@ -1058,6 +1058,9 @@ impl MailViews {
         }
         if !wanted.is_empty() {
             self.resting = None;
+            if matches!(self.ready, Ready::Soon(_) | Ready::Due) {
+                self.ready = Ready::Over;
+            }
         }
         // A view kept of a draft's old text goes: it opens in a new one, which shows once it
         // has the new text.
@@ -1310,7 +1313,7 @@ impl MailViews {
     /// started when there is none, for the first email to open as fast as the next ones.
     pub fn wait(&mut self, window: &mut gpui::Window, cx: &gpui::App) {
         // Elsewhere the first view is not known to be worth one made ahead.
-        if cfg!(target_os = "macos") && self.slots.is_empty() {
+        if cfg!(target_os = "macos") && self.slots.is_empty() && window.is_window_active() {
             match self.ready {
                 Ready::No => {
                     self.ready = Ready::Soon(self.tell_after(READY_AFTER, Event::Ready, cx));
@@ -1330,7 +1333,7 @@ impl MailViews {
     /// The app is come back to: an email may be opened soon, so its web process can be
     /// started again (`wait`).
     pub fn come_back(&mut self) {
-        if matches!(self.ready, Ready::Over) {
+        if self.slots.is_empty() && matches!(self.ready, Ready::Over) {
             self.ready = Ready::No;
         }
     }
@@ -1504,6 +1507,7 @@ impl MailViews {
                 // Not when an email was shown meanwhile.
                 if self.resting.is_some() {
                     self.clear();
+                    self.ready = Ready::Over;
                 }
                 false
             }
@@ -1895,8 +1899,10 @@ impl MailViews {
         self.slots.clear();
         self.left.clear();
         self.resting = None;
-        if matches!(self.ready, Ready::Kept(_)) {
-            self.ready = Ready::Over;
+        match self.ready {
+            Ready::Soon(_) | Ready::Due => self.ready = Ready::No,
+            Ready::Kept(_) => self.ready = Ready::Over,
+            Ready::No | Ready::Over => {}
         }
         self.restarts.clear();
     }
@@ -2522,6 +2528,15 @@ mod tests {
     fn the_first_email_has_its_web_process_ready(cx: &mut gpui::TestAppContext) {
         let (mut views, mut events) = MailViews::new();
         let cx = cx.add_empty_window();
+        // Inactive window (such as a background launch) does not schedule warmup.
+        cx.deactivate_window();
+        cx.update(|window, cx| views.wait(window, cx));
+        assert!(matches!(views.ready, Ready::No));
+        cx.executor().advance_clock(READY_AFTER);
+        cx.run_until_parked();
+        assert!(events.try_recv().is_err(), "inactive window");
+
+        cx.update(|window, _| window.activate_window());
         cx.update(|window, cx| views.wait(window, cx));
         cx.executor().advance_clock(READY_AFTER / 2);
         cx.run_until_parked();
@@ -2532,6 +2547,11 @@ mod tests {
         cx.run_until_parked();
         assert!(views.handle(events.try_recv().expect("due")), "a frame");
         assert!(matches!(views.ready, Ready::Due));
+        // Inactive while due: does not spawn a web view in the background.
+        cx.deactivate_window();
+        cx.update(|window, cx| views.wait(window, cx));
+        assert!(matches!(views.ready, Ready::Due));
+        cx.update(|window, _| window.activate_window());
         cx.update(|window, cx| views.wait(window, cx));
         // Made then; tests have no web view to keep.
         assert!(matches!(views.ready, Ready::Over));
@@ -2540,7 +2560,57 @@ mod tests {
         views.come_back();
         cx.update(|window, cx| views.wait(window, cx));
         assert!(matches!(views.ready, Ready::Soon(_)));
+        // Clearing while pending resets back to No and cancels the timer.
+        views.clear();
+        assert!(matches!(views.ready, Ready::No));
+        cx.executor().advance_clock(READY_AFTER);
+        cx.run_until_parked();
+        assert!(events.try_recv().is_err());
+        // Opening an email while Soon or Due marks warmup Over.
+        cx.update(|window, cx| views.wait(window, cx));
+        assert!(matches!(views.ready, Ready::Soon(_)));
+        let look = Look {
+            images: false,
+            dark: false,
+            darkened: None,
+        };
+        let want = || {
+            vec![Wanted {
+                key: "k".into(),
+                html: "<p>hi</p>",
+                open: true,
+                latest: true,
+                account: None,
+                history: false,
+                images: false,
+                light: false,
+                ahead: false,
+            }]
+        };
+        assert!(!cx.update(|window, _| views.sync(want(), look, "", 1., true, None, window)));
+        assert!(matches!(views.ready, Ready::Over));
+        cx.executor().advance_clock(READY_AFTER);
+        cx.run_until_parked();
+        assert!(events.try_recv().is_err());
+        views.ready = Ready::Due;
+        assert!(!cx.update(|window, _| views.sync(want(), look, "", 1., true, None, window)));
+        assert!(matches!(views.ready, Ready::Over));
+        // Resting ends warmup as Over so the next redraw does not re-arm it.
+        views.come_back();
+        cx.update(|window, cx| views.wait(window, cx));
+        assert!(matches!(views.ready, Ready::Soon(_)));
+        views.resting = Some(cx.update(|_, cx| views.tell_after(REST, Event::Rested, cx)));
+        assert!(!views.handle(Event::Rested));
+        assert!(matches!(views.ready, Ready::Over));
+        cx.update(|window, cx| views.wait(window, cx));
+        assert!(matches!(views.ready, Ready::Over));
+        cx.executor().advance_clock(READY_AFTER);
+        cx.run_until_parked();
+        assert!(events.try_recv().is_err());
         // An email has loaded: the process is its own.
+        views.come_back();
+        cx.update(|window, cx| views.wait(window, cx));
+        assert!(matches!(views.ready, Ready::Soon(_)));
         views.handle(Event::Loaded(3));
         cx.executor().advance_clock(READY_AFTER);
         cx.run_until_parked();
