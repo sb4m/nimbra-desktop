@@ -2060,6 +2060,7 @@ impl Nimbra {
             self.select_mailbox_now(view, cx);
         }
         self.unread_only = false;
+        self.unread_aside = false;
         if thread == "more" {
             if go.is_none() {
                 self.refresh(cx);

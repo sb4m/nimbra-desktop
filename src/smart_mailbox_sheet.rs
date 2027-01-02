@@ -469,7 +469,6 @@ impl Nimbra {
             return false;
         };
         self.list_smart(mailbox, unread, cx);
-        self.unread_aside = false;
         true
     }
 
@@ -494,6 +493,9 @@ impl Nimbra {
         self.smart_open = Some((mailbox, self.asked_for(&search)));
         self.search_unkept(&search, None, cx);
         self.unread_only = unread;
+        if !self.is_demo() {
+            self.unread_aside = false;
+        }
         // All its unread are asked for: with none, Unread stays and says so.
         self.unread_held = None;
         self.unread_idled = None;

@@ -3125,12 +3125,13 @@ impl Nimbra {
     }
 
     /// Unread picked, and nothing unread listed or looked for further down: the list says so
-    /// under its filters. Not where every thread was cleared (Inbox zero, an empty mailbox).
+    /// under its filters. Not where every thread was cleared (Inbox zero, an empty mailbox),
+    /// except in a smart mailbox whose search asked only for its unread.
     pub(super) fn unread_empty(&self) -> bool {
         self.unread_only
             && matches!(self.status, Status::Demo | Status::Ready)
             && !self.in_files()
-            && !self.all_cleared()
+            && (!self.all_cleared() || (self.smart_shown().is_some() && !self.searching_here()))
             && !self.any_listed()
             && !self.seeking_unread()
     }
@@ -3228,6 +3229,7 @@ impl Nimbra {
         self.unread_only = on && !waits;
         self.unread_aside = on && waits;
         self.unread_settled = on;
+        self.unread_held = None;
     }
 
     pub(super) fn set_unread_only(&mut self, unread_only: bool, cx: &mut Context<Self>) {
