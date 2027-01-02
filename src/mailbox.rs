@@ -565,6 +565,7 @@ impl Nimbra {
         self.page_failures = 0;
         self.picked.clear();
         self.group_cursor = None;
+        self.star_filter = None;
         self.let_go_read();
         self.mailbox = view;
         self.carry_unread();
@@ -585,6 +586,7 @@ impl Nimbra {
             self.show_files(view, cx);
             return;
         }
+        self.look_for_stars(cx);
         let mut known = known.map(crate::data::flatten_mails);
         // Drafts never listed here yet, its server out of reach: those kept on this computer
         // show at once.
@@ -2596,6 +2598,7 @@ impl Nimbra {
                             },
                         };
                         crate::notes::follow(&*client, &noted);
+                        crate::star_kinds::follow(&*client, &noted);
                         crate::reply_later::follow(&*client, &noted);
                         looked
                     })
@@ -2938,6 +2941,7 @@ impl Nimbra {
                 },
             };
             crate::notes::follow(&*client, &noted);
+            crate::star_kinds::follow(&*client, &noted);
             crate::reply_later::follow(&*client, &noted);
             // Blocked senders: moved away, and no notification.
             let news = news_of(
@@ -3251,9 +3255,26 @@ impl Nimbra {
         let notes = (view == View::Search)
             .then(|| crate::notes::Asks::of(&self.query))
             .map(|asks| (self.account_id.clone(), asks));
+        // One for a kind of star lists the starred mail this computer has as that kind.
+        let stars = (view == View::Search)
+            .then(|| crate::star_kinds::Asks::of(&self.query))
+            .flatten();
         cx.spawn(async move |this, cx| {
             let result = within_unless(cx.background_executor(), stop, move || {
                 let mut page = crate::checking::interactive_if(interactive, || {
+                    if let Some(stars) = &stars {
+                        let (email, history_id) = client.profile()?;
+                        let (threads, next_page) =
+                            stars.page(&*client, &noted, messages, listing::PAGE, None)?;
+                        return anyhow::Ok(listing::FirstPage {
+                            email,
+                            history_id,
+                            threads,
+                            labels: None,
+                            counts: HashMap::new(),
+                            next_page,
+                        });
+                    }
                     if let Some((account, asks)) = notes.as_ref().filter(|(_, asks)| asks.alone()) {
                         let (email, history_id) = client.profile()?;
                         return anyhow::Ok(listing::FirstPage {
@@ -3281,6 +3302,7 @@ impl Nimbra {
                     )
                 })?;
                 crate::notes::follow(&*client, &noted);
+                crate::star_kinds::follow(&*client, &noted);
                 crate::reply_later::follow(&*client, &noted);
                 if let Some((account, asks)) = &notes
                     && matches!(asks, crate::notes::Asks::Also(_))
@@ -3616,6 +3638,10 @@ impl Nimbra {
                             .as_deref()
                             .filter(|_| view.base() == View::Search)
                             .map_or(crate::notes::Asks::Nothing, crate::notes::Asks::of);
+                        let stars = label
+                            .as_deref()
+                            .filter(|_| view.base() == View::Search)
+                            .and_then(crate::star_kinds::Asks::of);
                         let own = |found: Vec<mail::Summary>| {
                             (found.into_iter())
                                 .map(|summary| listing::of_account::<Mail>(summary, &account))
@@ -3623,6 +3649,11 @@ impl Nimbra {
                         let noted = || own(crate::notes::found(&*client, &account, &asks));
                         let kept_mail = db.clone();
                         let (mut part, refills) = match db {
+                            _ if let Some(stars) = &stars => {
+                                let (found, next) =
+                                    stars.page(&*client, &account, messages, count, None)?;
+                                ((own(found).collect(), next, 0), false)
+                            }
                             _ if asks.alone() => {
                                 let found = crate::notes::found_alone(&*client, &account, &asks)?;
                                 ((own(found).collect(), None, 0), false)
@@ -6091,13 +6122,21 @@ impl Nimbra {
         let interactive = view.base() == View::Search
             || self.kind_of(&self.account_id) == Some(AccountKind::Jmap);
         let messages = self.messages_in(view);
+        let stars = (view == View::Search)
+            .then(|| crate::star_kinds::Asks::of(&query))
+            .flatten();
+        let account = self.account_id.clone();
         let store = self.store.clone();
         cx.spawn(async move |this, cx| {
             let result = within(cx.background_executor(), move || {
                 let page = (!from_top).then_some(page.as_str());
-                let (mut threads, next) = crate::checking::interactive_if(interactive, || {
-                    list_page(&*client, view, label_id.as_deref(), count, page, messages)
-                })?;
+                let (mut threads, next) =
+                    crate::checking::interactive_if(interactive, || match &stars {
+                        Some(stars) => stars.page(&*client, &account, messages, count, page),
+                        None => {
+                            list_page(&*client, view, label_id.as_deref(), count, page, messages)
+                        }
+                    })?;
                 if let Some(store) = &store {
                     if inbox_like(view) {
                         nimbra_core::screener::judge(&*client, store, &threads);
@@ -6541,7 +6580,13 @@ fn more_of_account(
     if from.is_some_and(|from| kept::as_kept(from).is_some()) {
         anyhow::bail!("the kept mail is not open");
     }
-    let (threads, next) = list_page(client, view, label_id, count, from, messages)?;
+    let stars = label_id
+        .filter(|_| view.base() == View::Search)
+        .and_then(crate::star_kinds::Asks::of);
+    let (threads, next) = match stars {
+        Some(stars) => stars.page(client, account, messages, count, from)?,
+        None => list_page(client, view, label_id, count, from, messages)?,
+    };
     let mut rows = threads
         .into_iter()
         .map(|summary| Mail::of_account(summary, account))
