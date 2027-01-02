@@ -524,6 +524,11 @@ impl Nimbra {
         crate::notify::refresh_settings();
         self.update_badge();
         self.apply_theme(cx);
+        // One reader for the whole process: in the tests it would be the first app's, woken on
+        // another test's thread once its own had ended. They call `on_system_event`.
+        if cfg!(test) {
+            return;
+        }
         let Some(mut events) = crate::integration::take_events() else {
             return;
         };
@@ -1048,7 +1053,7 @@ impl Nimbra {
                 && m.account.as_ref().unwrap_or(&self.account_id) == &account
         };
         let kept = self.cache.values().flatten().find(|m| is(m)).cloned();
-        let arrived = self.pending.rows_of(&account, &thread).next().cloned();
+        let arrived = self.pending.row_of(&account, &thread);
         let Some(mut mail) = arrived.or(kept) else {
             self.sync_thread(client, account, thread, change, false, cx);
             return;
