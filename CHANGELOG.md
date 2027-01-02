@@ -15,6 +15,13 @@
 - **Replies open with their address fields folded into one row.** Click the row or its arrow, or press Return or Space on either, to open To, Cc and Bcc, and press the arrow again to fold them back up. With two or more accounts or aliases, From stays visible above it, and adding recipients via Reply All, Always Bcc or a template opens the fields automatically. Thanks, [janosmiko](https://github.com/janosmiko).
 - **Your signature stays at the bottom of the writing area.** In a new message or reply, the signature sits at the foot of the message while you write instead of crowding the first line. Thanks, [janosmiko](https://github.com/janosmiko).
 - **Move through menus with `J` / `K` and `Ctrl+N` / `Ctrl+P`.** Menus without a search field answer to `J` and `K`, and menus and the command palette answer to `Ctrl+N` and `Ctrl+P`. Thanks, [janosmiko](https://github.com/janosmiko).
+- **Choose from twelve kinds of star or flag.** Pick the colors and marks you use in Settings › Reading › **Stars**, then press `S` (or click the star) to cycle through them, right-click a star to pick any kind directly, filter by kind in **Starred**, or search with `has:` (such as `has:blue-star` or `has:red-bang`). Star kinds are kept encrypted on this computer and carried in settings backups. Thanks, [kwinchester531](https://github.com/kwinchester531).
+- **Remind me about an email and keep it in the inbox.** Turn on **Keep in inbox** in the Snooze menu (or pick **Remind me**, **Change reminder**, or **Clear reminder** from the ⋯ menu) to set a reminder that brings a conversation back to the top when due without hiding it from your inbox meanwhile. Thanks, [wbonis](https://github.com/wbonis).
+- **See how many conversations wait in Reminders.** The sidebar now shows the count of waiting reminders beside **Reminders**. Thanks, [wbonis](https://github.com/wbonis).
+- **Hide folders, labels and tags from the sidebar.** Right-click any folder, label or tag in the sidebar to hide it (or manage hidden items in Settings › Accounts), keeping it reachable from the command palette and carried in settings backups. Thanks, [kwinchester531](https://github.com/kwinchester531).
+- **Put labels on with keys `1` to `9`.** Press `1` through `9` to toggle your first nine labels or folders on the selected conversations, without overriding custom shortcuts or quick actions on those keys. Thanks, [sb4m](https://github.com/sb4m).
+- **Group conditions in smart mailboxes.** Click **Add group** in a smart mailbox to nest conditions with their own **all** or **any** rule, supported by assistants too. Thanks, [kurrat](https://github.com/kurrat).
+- **Quick actions can save only one file type or only the latest message's attachments.** Narrow a quick action's Save attachments step to a single kind of file, or to attachments from the latest message only. Thanks, [kurrat](https://github.com/kurrat).
 
 ### Changed
 
@@ -26,6 +33,10 @@
 - **Nimbra's window opens sooner on a Mac.** The menu bar and its icon now finish setting up right after the window appears instead of holding it back at launch. Thanks, [sb4m](https://github.com/sb4m).
 - **Nimbra uses much less memory at launch on a Mac.** The desktop picture behind the sidebar is now read at the size it is shown and blurred on the CPU instead of decoding the full image through Core Image. Thanks, [sb4m](https://github.com/sb4m).
 - **Nimbra gives freed memory back on macOS 27.** Large blocks used to read mailboxes or decode pictures are now returned to the system as soon as they are freed instead of staying counted toward Nimbra's memory use. Thanks, [sb4m](https://github.com/sb4m).
+- **Docked replies open taller and remember their height.** Replies in the reading pane now open at 60% of the pane's height (leaving room for the conversation above), keep the height you drag them to, and reset when you double-click the divider. Thanks, [nils-fl](https://github.com/nils-fl).
+- **The Unread filter stays on as you move between mailboxes.** Turning on **Unread** now carries from one mailbox to the next, pausing in Search, Drafts, Sent and Scheduled and returning when you leave them. Thanks, [sb4m](https://github.com/sb4m).
+- **Unsnooze is named Unsnooze in Snoozed and sits in the row's right-click menu.** In **Snoozed**, the action is now called **Unsnooze** (and **Move to inbox** in **Reminders**) and can be triggered from a conversation's right-click menu. Thanks, [wbonis](https://github.com/wbonis).
+- **The Reply later arrow moves briefly as mail is added.** Putting a conversation in **Reply later** gives the arrow a short pop, staying still with Reduce motion on. Thanks, [sb4m](https://github.com/sb4m).
 
 ### Fixed
 
@@ -51,6 +62,8 @@
 - **Reading emails uses less memory and keeps scrolling smoother on a Mac.** Email snapshots stay in memory off the main thread instead of being written and read back through temporary TIFF data. Thanks, [sb4m](https://github.com/sb4m).
 - **Nimbra stays quiet in the background when nothing changed.** Background mail checks no longer redraw the window when your Scheduled list is unchanged, lowering idle processor and memory use. Thanks, [sb4m](https://github.com/sb4m).
 - **Conversation search keeps showing cached results while the server is busy.** Scrolling through search results now continues paging through matching conversations already on your computer without waiting for the mail server, and merges server-only results in date order without duplicates. Thanks, [ocdi](https://github.com/ocdi).
+- **Newly snoozed conversations appear in Snoozed and Reminders at once.** Opening **Snoozed** or **Reminders** right after snoozing a conversation now lists it immediately instead of waiting for a refresh. Thanks, [wbonis](https://github.com/wbonis).
+- **Smart mailboxes with "is not in mailbox" include accounts without that mailbox.** An account that does not have the excluded folder or label is now counted and listed instead of being skipped. Thanks, [kurrat](https://github.com/kurrat).
 
 ## [0.1.94] - 2026-12-31
 
