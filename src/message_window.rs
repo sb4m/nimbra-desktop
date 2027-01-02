@@ -1280,7 +1280,9 @@ impl Render for MessageWindow {
             .track_focus(&self.focus)
             // 1 to 9 put a label on, as in the main window.
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if let Some(number) = labels::number_pressed(event, window, cx) {
+                if !this.owner.read(cx).menu_open()
+                    && let Some(number) = labels::number_pressed(event, window, cx)
+                {
                     this.on_thread(window, cx, |n, _, cx| n.number_label(number, cx));
                 }
             }))

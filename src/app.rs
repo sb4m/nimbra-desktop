@@ -7439,7 +7439,12 @@ impl Nimbra {
             }))
             // 1 to 9 put a label on. Not bindings: a key set for anything else comes first.
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if let Some(number) = labels::number_pressed(event, window, cx) {
+                if !this.palette
+                    && !this.menu_open()
+                    && !this.in_scheduled()
+                    && let Some(number) = labels::number_pressed(event, window, cx)
+                    && this.aim(cx)
+                {
                     this.number_label(number, cx);
                 }
             }))

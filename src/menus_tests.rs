@@ -3095,3 +3095,41 @@ fn a_number_does_nothing_where_a_label_would_move_the_mail() {
     cx.run_until_parked();
     assert!(asked_of(&fake, "t1").is_empty());
 }
+
+#[test]
+fn a_number_does_nothing_in_scheduled() {
+    let fake = with_labels();
+    let mut app = gpui::TestAppContext::single();
+    let (_one, nimbra, cx) = signed_in(&mut app, fake.clone());
+    nimbra.update(cx, |n, cx| {
+        n.scheduled.push(crate::scheduled::Scheduled {
+            draft_id: "d1".into(),
+            at_ms: chrono::Utc::now().timestamp_millis() + 86_400_000,
+            subject: "Lunch".into(),
+            account: None,
+        });
+        n.select_mailbox(View::Scheduled, cx);
+    });
+    cx.run_until_parked();
+    open_the_top(cx);
+    assert_eq!(nimbra.read_with(cx, |n, _| n.visible().len()), 1);
+    cx.simulate_keystrokes("1");
+    cx.run_until_parked();
+    assert!(fake.asked().is_empty());
+}
+
+#[test]
+fn a_number_does_nothing_behind_an_open_menu() {
+    let fake = with_labels();
+    let mut app = gpui::TestAppContext::single();
+    let (_one, nimbra, cx) = signed_in(&mut app, fake.clone());
+    pick(&nimbra, cx, &[1]);
+    let menu = toolbar(&nimbra, cx, Menu::More);
+    assert!(menu_open(&nimbra, cx));
+    keys(menu, cx, "1");
+    cx.simulate_keystrokes("1");
+    cx.run_until_parked();
+    assert!(menu_open(&nimbra, cx));
+    assert!(asked_of(&fake, "t1").is_empty());
+    assert_eq!(fake.labels_of("t1"), ["INBOX"]);
+}

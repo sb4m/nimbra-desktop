@@ -828,3 +828,23 @@ fn a_number_labels_the_windows_conversation() {
     keys(window, cx, "1");
     assert!(!fake.labels_of("w1").contains(&"L1".to_string()));
 }
+
+#[test]
+fn a_number_in_a_message_window_works_with_the_main_palette_open() {
+    let fake = server_with("me@work.example", "w1");
+    fake.labels
+        .lock()
+        .unwrap()
+        .push(mail::Label::new("L1", "Clients"));
+    let mut app = gpui::TestAppContext::single();
+    let (_one, nimbra, cx) = signed_in_to(&mut app, "me@work.example", fake.clone());
+    let window = open_in_window(&nimbra, cx);
+    nimbra.update(cx, |n, cx| {
+        n.open_palette(palette::PaletteMode::Commands, cx);
+    });
+    cx.run_until_parked();
+    assert!(nimbra.read_with(cx, |n, _| n.palette));
+    keys(window, cx, "1");
+    assert!(nimbra.read_with(cx, |n, _| n.palette));
+    assert!(fake.labels_of("w1").contains(&"L1".to_string()));
+}

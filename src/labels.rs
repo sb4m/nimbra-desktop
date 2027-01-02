@@ -3586,7 +3586,7 @@ impl Nimbra {
     /// 1 to 9 (`templates::picked_by`): puts the label of that number (`numbered`) on the open
     /// or picked threads, or takes it off when each has it, as the Label menu does.
     pub(super) fn number_label(&mut self, number: usize, cx: &mut Context<Self>) {
-        if self.palette || self.is_demo() || !self.aim(cx) || self.targets_in_folders() {
+        if self.is_demo() || self.targets_in_folders() {
             return;
         }
         let labels = self.labels_to_put();
